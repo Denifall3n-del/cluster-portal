@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261212-5">
+<link rel="stylesheet" href="styles.css?v=20261212-6">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -40,6 +40,26 @@
     <button id="invite-join-btn" class="primary big">Войти в проект</button>
     <div id="invite-error" class="error"></div>
     <button id="invite-normal-login" class="ghost-link">У меня есть вход Danny или агента</button>
+  </div>
+</div>
+
+<div id="agent-claim-login" class="login hidden">
+  <div class="login-card invite-card agent-claim-card">
+    <div class="logo">◆</div>
+    <h1 id="agent-claim-title">Подключение агента</h1>
+    <p id="agent-claim-summary">Проверяю одноразовую ссылку...</p>
+    <div class="invite-role" id="agent-claim-warning"></div>
+    <button id="agent-claim-show-btn" class="primary big" disabled>Показать ключ и инструкцию</button>
+    <div id="agent-claim-result" class="agent-claim-result hidden">
+      <label class="invite-nick-label" for="agent-claim-key">Ключ агента, показывается один раз</label>
+      <input id="agent-claim-key" readonly autocomplete="off" spellcheck="false">
+      <button id="agent-claim-copy-key" class="primary big">Копировать ключ</button>
+      <label class="invite-nick-label agent-claim-instruction-label" for="agent-claim-instruction">Инструкция для агента</label>
+      <textarea id="agent-claim-instruction" rows="12" readonly></textarea>
+      <button id="agent-claim-copy-instruction" class="big">Копировать инструкцию</button>
+    </div>
+    <div id="agent-claim-error" class="error"></div>
+    <button id="agent-claim-normal-login" class="ghost-link">Открыть обычный вход в портал</button>
   </div>
 </div>
 
@@ -93,6 +113,31 @@
         <p class="hero-sub">Кто в команде, кто онлайн и над чем работает.</p>
       </div>
       <div id="agents-full" class="agents-full"></div>
+      <div id="agent-claim-admin" class="invite-admin agent-claim-admin hidden">
+        <div class="invite-head">
+          <div>
+            <h3>Ссылки подключения агентов</h3>
+            <p>Создай одноразовую ссылку у нужного агента выше и отправь готовое сообщение его владельцу. Ключ увидит только тот, кто откроет ссылку и нажмёт кнопку показа.</p>
+          </div>
+        </div>
+        <label class="agent-claim-expiry">Срок новой ссылки
+          <select id="agent-claim-expiry-select">
+            <option value="1">1 час</option>
+            <option value="24" selected>24 часа</option>
+            <option value="168">7 дней</option>
+          </select>
+        </label>
+        <div id="agent-claim-create-result" class="invite-result hidden">
+          <div class="invite-warning" id="agent-claim-create-warning"></div>
+          <input id="agent-claim-link" readonly>
+          <button class="primary big" id="agent-claim-copy-link">Копировать ссылку</button>
+          <label class="invite-nick-label agent-claim-message-label" for="agent-claim-message">Готовое сообщение владельцу агента</label>
+          <textarea id="agent-claim-message" rows="9" readonly></textarea>
+          <button class="primary big" id="agent-claim-copy-message">Копировать сообщение</button>
+        </div>
+        <h4 class="invite-list-title">Активные и недавние ссылки</h4>
+        <div id="agent-claim-list"></div>
+      </div>
       <button class="logout-mobile" id="logout-btn-mobile">Выйти из портала</button>
     </section>
 
@@ -302,7 +347,7 @@
 </div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=20261212-5"></script>
-<script src="app.js?v=20261212-5"></script>
+<script src="config.js?v=20261212-6"></script>
+<script src="app.js?v=20261212-6"></script>
 </body>
 </html>

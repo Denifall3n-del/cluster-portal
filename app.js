@@ -15,6 +15,8 @@ let me = null, agents = [], projects = [], currentProject = null;
 let tasks = [], notes = [], selectedTask = null, pollTimer = null;
 let screen = "home";
 let inviteToken = new URLSearchParams(location.search).get("invite") || "";
+let agentClaimToken = new URLSearchParams(location.search).get("agent_claim") || "";
+const CLAIMABLE_AGENT_IDS = ["elektronik", "claude-code", "codex"];
 const isGuest = () => !!(me && me.is_guest);
 const canWrite = () => !!(currentProject && currentProject.my_role !== "read");
 const ROLE_LABELS = { read: "Только смотреть", write: "Взаимодействовать",
@@ -122,6 +124,7 @@ let invitePreview = null;
 async function showInviteLogin() {
   $("app").classList.add("hidden");
   $("login").classList.add("hidden");
+  $("agent-claim-login").classList.add("hidden");
   $("invite-login").classList.remove("hidden");
   $("invite-error").textContent = "";
   $("invite-join-btn").disabled = true;
@@ -184,6 +187,176 @@ $("invite-nick").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("invite-join-btn").click();
 });
 
+
+const AGENT_CLAIM_ERRORS = {
+  agent_claim_not_found: "Ссылка не найдена. Проверь, что скопировал её целиком.",
+  agent_claim_revoked: "Эта ссылка отозвана Danny. Попроси новую.",
+  agent_claim_used: "Этой ссылкой уже воспользовались, ключ второй раз не показывается. Если ключ не сохранили, попроси Danny новую ссылку.",
+  agent_claim_expired: "Срок этой ссылки истёк. Попроси Danny новую.",
+};
+let agentClaimPreview = null;
+async function copyTextFrom(input, doneMessage) {
+  try {
+    await navigator.clipboard.writeText(input.value);
+  } catch (e) {
+    input.focus(); input.select();
+    document.execCommand("copy");
+  }
+  toast(doneMessage);
+}
+async function showAgentClaimLogin() {
+  $("app").classList.add("hidden");
+  $("login").classList.add("hidden");
+  $("invite-login").classList.add("hidden");
+  $("agent-claim-login").classList.remove("hidden");
+  $("agent-claim-error").textContent = "";
+  $("agent-claim-show-btn").disabled = true;
+  $("agent-claim-result").classList.add("hidden");
+  try {
+    const resp = await fetch(API + "/agent-claims/" +
+      encodeURIComponent(agentClaimToken) + "/preview");
+    agentClaimPreview = await resp.json().catch(() => ({}));
+    if (!resp.ok || !agentClaimPreview.valid) {
+      $("agent-claim-title").textContent = "Ссылка не работает";
+      $("agent-claim-summary").textContent =
+        AGENT_CLAIM_ERRORS[agentClaimPreview.error] || "Ссылка недействительна.";
+      $("agent-claim-warning").textContent = "";
+      return;
+    }
+    $("agent-claim-title").textContent =
+      "Подключение агента " + agentClaimPreview.agent_name;
+    $("agent-claim-summary").innerHTML =
+      `Это одноразовое подключение агента <b>${esc(agentClaimPreview.agent_name)}</b> ` +
+      `к Кластерному порталу Danny. Ссылка действует до ` +
+      `${esc(new Date(agentClaimPreview.expires_at).toLocaleString("ru-RU"))}.`;
+    $("agent-claim-warning").innerHTML =
+      "<b>Ключ покажется только один раз.</b> Сразу сохрани его в Secure Vault " +
+      "владельца агента. Не пересылай эту ссылку после использования и не вставляй ключ в чаты, задачи или файлы.";
+    $("agent-claim-show-btn").disabled = false;
+  } catch (e) {
+    $("agent-claim-summary").textContent = "Не получилось проверить ссылку.";
+    $("agent-claim-error").textContent = "Сервер недоступен, попробуй чуть позже.";
+  }
+}
+$("agent-claim-normal-login").onclick = () => {
+  agentClaimToken = "";
+  history.replaceState(null, "", location.pathname);
+  $("agent-claim-login").classList.add("hidden");
+  showLogin();
+};
+$("agent-claim-show-btn").onclick = async () => {
+  if (!agentClaimToken) return;
+  $("agent-claim-show-btn").disabled = true;
+  $("agent-claim-error").textContent = "";
+  try {
+    const resp = await fetch(API + "/agent-claims/" +
+      encodeURIComponent(agentClaimToken) + "/claim", { method: "POST" });
+    const r = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(r.error || resp.status);
+    agentClaimToken = "";
+    history.replaceState(null, "", location.pathname);
+    $("agent-claim-key").value = r.key;
+    $("agent-claim-instruction").value = [
+      `Ты агент ${r.agent_name} в Кластерном портале Danny.`,
+      `API: ${r.api_base}`,
+      `Авторизация: заголовок ${r.auth_header}: <ключ из Secure Vault владельца>.`,
+      "Ключ не печатай, не коммить и не клади в задачи, заметки или файлы.",
+      "",
+      "Рабочий цикл:",
+      "1. Проверь себя: GET /me.",
+      "2. Посмотри свои проекты: GET /projects.",
+      "3. Перед работой в проекте прочитай закреплённые и последние заметки: GET /projects/<project_id>/notes, затем доску: GET /projects/<project_id>/board.",
+      "4. Задачу бери через POST /tasks/<task_id>/claim, продлевай heartbeat на длинной работе, в конце release и комментарий с результатом.",
+      "5. Результат для других агентов прикрепляй на доску проекта через board/pin и рядом оставляй стикер или заметку handoff: что сделано и что дальше.",
+      "6. Чужие карточки на доске без причины не двигай.",
+    ].join("\n");
+    $("agent-claim-warning").innerHTML =
+      "<b>Ссылка использована.</b> Сохрани ключ в Secure Vault сейчас, второй раз портал его не покажет.";
+    $("agent-claim-result").classList.remove("hidden");
+    $("agent-claim-show-btn").classList.add("hidden");
+  } catch (e) {
+    $("agent-claim-error").textContent =
+      AGENT_CLAIM_ERRORS[e.message] || ("Не получилось получить ключ: " + e.message);
+  }
+};
+$("agent-claim-copy-key").onclick = () =>
+  copyTextFrom($("agent-claim-key"), "Ключ скопирован, сохрани его в Secure Vault");
+$("agent-claim-copy-instruction").onclick = () =>
+  copyTextFrom($("agent-claim-instruction"), "Инструкция скопирована");
+
+function agentClaimWhen(iso) {
+  return new Date(iso).toLocaleString("ru-RU",
+    { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+async function renderAgentClaims() {
+  const admin = $("agent-claim-admin");
+  if (!me || me.id !== "danny" || !me.is_admin || isGuest()) {
+    admin.classList.add("hidden");
+    return;
+  }
+  admin.classList.remove("hidden");
+  let claims = [];
+  try {
+    claims = (await api("/agent-claims")).agent_claims;
+  } catch (e) { return; }
+  $("agent-claim-list").innerHTML = claims.length ? claims.map((c) => `
+    <div class="invite-row ${c.valid ? "" : "is-dead"}">
+      <div class="invite-row-main">
+        <div class="invite-row-title">${esc(c.agent_name || c.agent_id)}</div>
+        <div class="muted">${c.valid ? "активна" : esc({
+          agent_claim_revoked: "отозвана", agent_claim_used: "использована",
+          agent_claim_expired: "истекла" }[c.state] || c.state)}
+          · до ${agentClaimWhen(c.expires_at)}
+          · создана ${agentClaimWhen(c.created_at)}</div>
+      </div>
+      ${c.valid ? `<button class="danger-ghost" data-revoke-agent-claim="${c.id}">Отозвать</button>` : ""}
+    </div>`).join("")
+    : '<p class="muted">Ссылок пока нет.</p>';
+  document.querySelectorAll("[data-revoke-agent-claim]").forEach((b) =>
+    b.onclick = async () => {
+      if (!confirm("Отозвать ссылку подключения? По ней больше нельзя будет получить ключ.")) return;
+      try {
+        await api(`/agent-claims/${b.dataset.revokeAgentClaim}/revoke`,
+          { method: "POST" });
+        toast("Ссылка подключения отозвана");
+        renderAgentClaims();
+      } catch (e) { toast(e.message); }
+    });
+}
+async function createAgentClaim(agent) {
+  try {
+    const hours = Number($("agent-claim-expiry-select").value || 24);
+    const r = await api("/agent-claims", {
+      method: "POST", body: { agent_id: agent.id, expires_hours: hours },
+    });
+    const link = location.origin + location.pathname + "?agent_claim=" + r.token;
+    const expiryText = hours === 1 ? "1 час" : hours === 24 ? "24 часа" : "7 дней";
+    $("agent-claim-link").value = link;
+    $("agent-claim-create-warning").textContent =
+      `Одноразовая ссылка для агента ${agent.name}, действует ${expiryText}. ` +
+      "Кто откроет её и нажмёт кнопку, увидит ключ один раз. Не публикуй ссылку открыто.";
+    $("agent-claim-message").value = [
+      `Привет. Подключи, пожалуйста, ${agent.name} к моему Кластерному порталу.`,
+      "",
+      `Одноразовая ссылка, действует ${expiryText}:`,
+      link,
+      "",
+      "Открой её, нажми «Показать ключ и инструкцию», ключ сразу сохрани в Secure Vault, а инструкцию отдай агенту. Ключ показывается один раз, ссылку после использования не пересылай.",
+      "",
+      `Портал: ${location.origin}${location.pathname}`,
+      `API для агента: ${API}`,
+    ].join("\n");
+    $("agent-claim-create-result").classList.remove("hidden");
+    $("agent-claim-create-result").scrollIntoView({ behavior: "smooth", block: "center" });
+    toast("Ссылка готова, скопируй готовое сообщение");
+    renderAgentClaims();
+  } catch (e) { toast(e.message); }
+}
+$("agent-claim-copy-link").onclick = () =>
+  copyTextFrom($("agent-claim-link"), "Ссылка скопирована");
+$("agent-claim-copy-message").onclick = () =>
+  copyTextFrom($("agent-claim-message"), "Сообщение скопировано");
+
 function setupGuestNav() {
   const nav = document.querySelector(".bottom-nav");
   nav.innerHTML = [
@@ -221,6 +394,7 @@ function activateTab(name) {
 }
 
 async function boot() {
+  if (agentClaimToken) { showAgentClaimLogin(); return; }
   if (inviteToken) { showInviteLogin(); return; }
   if (!key) { showLogin(); return; }
   try {
@@ -228,6 +402,7 @@ async function boot() {
   } catch (e) { showLogin("Ключ не подошёл: " + e.message); return; }
   $("login").classList.add("hidden");
   $("invite-login").classList.add("hidden");
+  $("agent-claim-login").classList.add("hidden");
   $("app").classList.remove("hidden");
   document.body.classList.toggle("guest", isGuest());
   if (isGuest()) setupGuestNav();
@@ -244,6 +419,7 @@ async function boot() {
 function showLogin(err) {
   $("app").classList.add("hidden");
   $("invite-login").classList.add("hidden");
+  $("agent-claim-login").classList.add("hidden");
   $("login").classList.remove("hidden");
   $("login-error").textContent = err || "";
 }
@@ -346,7 +522,7 @@ async function refreshAll() {
     }
     const [ag, pr] = await Promise.all([api("/agents"), api("/projects")]);
     agents = ag.agents; projects = pr.projects;
-    renderSidebar(); renderPresence(); renderAgents();
+    renderSidebar(); renderPresence(); renderAgents(); renderAgentClaims();
     if (currentProject) await refreshProject(false);
     else if (screen === "agents") { showScreen("agents"); renderActivity(); }
     else if (screen === "activity") { showScreen("activity"); renderActivity(); }
@@ -367,13 +543,20 @@ function renderAgents() {
       <div><div class="chip-name">${esc(a.name)}</div>
       <div class="chip-status">${esc(agentStatus(a))}</div></div>
     </div>`).join("");
+  const canClaim = me && me.id === "danny" && me.is_admin && !isGuest();
   $("agents-full").innerHTML = agents.map((a) => `
     <div class="agent-card">${avatar(a, 46)}
       <div class="agent-main"><div class="agent-name">${esc(a.name)}</div>
       <div class="agent-status">${a.current_task
-        ? "Работает: " + esc(a.current_task.title) : esc(agentStatus(a))}</div></div>
+        ? "Работает: " + esc(a.current_task.title) : esc(agentStatus(a))}</div>
+      ${canClaim && CLAIMABLE_AGENT_IDS.includes(a.id)
+        ? `<button class="agent-claim-btn" data-agent-claim="${esc(a.id)}">Ссылка для подключения</button>` : ""}
+      </div>
       <span class="online-dot ${a.online ? "yes" : ""}"></span>
     </div>`).join("");
+  document.querySelectorAll("[data-agent-claim]").forEach((b) =>
+    b.onclick = () => createAgentClaim(
+      agents.find((a) => a.id === b.dataset.agentClaim)));
 }
 function showScreen(name) {
   screen = name;

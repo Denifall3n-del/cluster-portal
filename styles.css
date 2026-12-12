@@ -673,3 +673,24 @@ body.read-only #fab-add{display:none}
   body.guest .bnav{font-size:11px;padding-left:0;padding-right:0}
 }
 body.read-only .board-tools,body.read-only .canvas-empty-actions{display:none}
+
+/* ---------- agent claim links ---------- */
+.agent-claim-btn{min-height:48px;margin-top:11px;font-weight:650;color:#d8d1ff;
+  border-color:rgba(124,108,255,.45);background:rgba(124,108,255,.14)}
+.agent-claim-admin{margin-top:18px}
+.agent-claim-expiry{display:flex;flex-direction:column;gap:7px;color:var(--muted);
+  font-size:13px;font-weight:650;margin-top:16px;max-width:280px}
+.agent-claim-expiry select{min-height:52px}
+.agent-claim-message-label{margin-top:16px}
+.agent-claim-card{max-width:460px;max-height:calc(100dvh - 32px);overflow-y:auto}
+.agent-claim-result{margin-top:16px;text-align:left}
+.agent-claim-result input{text-align:left;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-size:13px;margin-bottom:11px}
+.agent-claim-result textarea{margin-bottom:11px;line-height:1.5;font-size:14px}
+.agent-claim-result button{margin-bottom:11px}
+.agent-claim-instruction-label{margin-top:8px}
+@media (max-width:640px){
+  .agent-card{align-items:flex-start}
+  .agent-claim-btn{width:100%}
+  .agent-claim-expiry{max-width:none}
+}
