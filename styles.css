@@ -694,3 +694,12 @@ body.read-only .board-tools,body.read-only .canvas-empty-actions{display:none}
   .agent-claim-btn{width:100%}
   .agent-claim-expiry{max-width:none}
 }
+
+/* saved login */
+.login-saved-hint{font-size:13px;margin:10px 0 0}
+.session-card{margin-top:22px;padding:16px;border:1px solid var(--line);
+  border-radius:16px;background:rgba(255,255,255,.03)}
+.session-card-members{margin-bottom:18px}
+.session-note{color:var(--muted);font-size:13.5px;line-height:1.45}
+.side-foot .session-note{padding:8px;font-size:12.5px}
+.session-card .logout-mobile{margin-top:12px}

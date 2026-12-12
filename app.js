@@ -10,7 +10,30 @@ const STATUSES = [["todo", "К работе"], ["in_progress", "В работе"
 const NOTE_KINDS = { context: "Контекст", instruction: "Инструкция",
   decision: "Решение", handoff: "Handoff", note: "Заметка" };
 
-let key = sessionStorage.getItem("portal_key") || "";
+/* Saved login: localStorage on this device only, survives browser close.
+   Old sessionStorage value is migrated once. Logout clears both and
+   revokes the session on the backend. */
+function loadSavedKey() {
+  try {
+    let v = localStorage.getItem("portal_key") || "";
+    if (!v) {
+      v = sessionStorage.getItem("portal_key") || "";
+      if (v) localStorage.setItem("portal_key", v);
+    }
+    sessionStorage.removeItem("portal_key");
+    return v;
+  } catch (e) { return ""; }
+}
+function saveKey(v) {
+  try { localStorage.setItem("portal_key", v); } catch (e) {}
+  try { sessionStorage.removeItem("portal_key"); } catch (e) {}
+}
+function clearSavedKey() {
+  try { localStorage.removeItem("portal_key"); } catch (e) {}
+  try { sessionStorage.removeItem("portal_key"); } catch (e) {}
+}
+let key = loadSavedKey();
+let keyRestored = !!key;
 let me = null, agents = [], projects = [], currentProject = null;
 let tasks = [], notes = [], selectedTask = null, pollTimer = null;
 let screen = "home";
@@ -79,7 +102,8 @@ async function api(path, opts = {}) {
   if (!r.ok) {
     let msg = r.status;
     try { msg = (await r.json()).error || msg; } catch (e) {}
-    throw new Error(msg);
+    const err = new Error(msg); err.status = r.status;
+    throw err;
   }
   return r.json();
 }
@@ -121,12 +145,21 @@ const INVITE_ERRORS = {
   "nick must be 2 to 32 characters": "Ник должен быть от 2 до 32 символов.",
 };
 let invitePreview = null;
+function showSavedNotice(prefix) {
+  const note = $(prefix + "-saved-note");
+  const btn = $(prefix + "-continue-saved");
+  if (!note || !btn) return;
+  const has = !!key;
+  note.classList.toggle("hidden", !has);
+  btn.classList.toggle("hidden", !has);
+}
 async function showInviteLogin() {
   $("app").classList.add("hidden");
   $("login").classList.add("hidden");
   $("agent-claim-login").classList.add("hidden");
   $("invite-login").classList.remove("hidden");
   $("invite-error").textContent = "";
+  showSavedNotice("invite");
   $("invite-join-btn").disabled = true;
   try {
     const resp = await fetch(API + "/invites/" + encodeURIComponent(inviteToken) + "/preview");
@@ -155,7 +188,13 @@ $("invite-normal-login").onclick = () => {
   inviteToken = "";
   history.replaceState(null, "", location.pathname);
   $("invite-login").classList.add("hidden");
-  showLogin();
+  if (key) boot(); else showLogin();
+};
+$("invite-continue-saved").onclick = () => {
+  inviteToken = "";
+  history.replaceState(null, "", location.pathname);
+  $("invite-login").classList.add("hidden");
+  boot();
 };
 $("invite-join-btn").onclick = async () => {
   const nick = $("invite-nick").value.trim();
@@ -172,8 +211,8 @@ $("invite-join-btn").onclick = async () => {
     });
     const r = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(r.error || resp.status);
-    key = r.session_token;
-    sessionStorage.setItem("portal_key", key);
+    key = r.session_token; keyRestored = false;
+    saveKey(key);
     inviteToken = "";
     history.replaceState(null, "", location.pathname);
     $("invite-login").classList.add("hidden");
@@ -210,6 +249,7 @@ async function showAgentClaimLogin() {
   $("invite-login").classList.add("hidden");
   $("agent-claim-login").classList.remove("hidden");
   $("agent-claim-error").textContent = "";
+  showSavedNotice("agent-claim");
   $("agent-claim-show-btn").disabled = true;
   $("agent-claim-result").classList.add("hidden");
   try {
@@ -242,7 +282,13 @@ $("agent-claim-normal-login").onclick = () => {
   agentClaimToken = "";
   history.replaceState(null, "", location.pathname);
   $("agent-claim-login").classList.add("hidden");
-  showLogin();
+  if (key) boot(); else showLogin();
+};
+$("agent-claim-continue-saved").onclick = () => {
+  agentClaimToken = "";
+  history.replaceState(null, "", location.pathname);
+  $("agent-claim-login").classList.add("hidden");
+  boot();
 };
 $("agent-claim-show-btn").onclick = async () => {
   if (!agentClaimToken) return;
@@ -393,13 +439,37 @@ function activateTab(name) {
   if (name === "activity") renderActivity();
 }
 
+function renderSessionNote() {
+  let text = "Вход сохранён на этом устройстве, заново входить не нужно.";
+  if (me && me.session_expires_at) {
+    const d = new Date(me.session_expires_at);
+    text = "Вход сохранён на этом устройстве до " +
+      d.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }) +
+      (isGuest() ? "." : ", срок продлевается при использовании.");
+  }
+  ["session-note", "session-note-members", "session-note-side"].forEach((id) => {
+    const el = $(id); if (el) el.textContent = text;
+  });
+}
 async function boot() {
   if (agentClaimToken) { showAgentClaimLogin(); return; }
   if (inviteToken) { showInviteLogin(); return; }
   if (!key) { showLogin(); return; }
   try {
     me = await api("/me");
-  } catch (e) { showLogin("Ключ не подошёл: " + e.message); return; }
+  } catch (e) {
+    if (e.status === 401 || e.status === 403) {
+      const wasRestored = keyRestored;
+      key = ""; keyRestored = false; clearSavedKey();
+      showLogin(wasRestored
+        ? "Сессия закончилась, войди ещё раз. Вход снова сохранится на этом устройстве."
+        : "Ключ не подошёл: " + e.message);
+    } else {
+      showLogin("Не получилось проверить сохранённый вход, сервер недоступен. Попробуй обновить страницу.");
+    }
+    return;
+  }
+  saveKey(key); keyRestored = true;
   $("login").classList.add("hidden");
   $("invite-login").classList.add("hidden");
   $("agent-claim-login").classList.add("hidden");
@@ -410,6 +480,7 @@ async function boot() {
     : isGuest() ? ", " + (ROLE_LABELS[me.guest_role] || me.guest_role) : "");
   $("me-avatar").innerHTML = avatar({ id: me.id, name: me.name, online: true });
   $("greeting").textContent = "Привет, " + me.name;
+  renderSessionNote();
   await refreshAll();
   if (isGuest() && !currentProject && me.guest_project_id)
     await openProject(me.guest_project_id);
@@ -424,20 +495,21 @@ function showLogin(err) {
   $("login-error").textContent = err || "";
 }
 $("login-btn").onclick = () => {
-  key = $("login-key").value.trim();
-  sessionStorage.setItem("portal_key", key);
+  key = $("login-key").value.trim(); keyRestored = false;
   boot();
 };
 $("login-key").addEventListener("keydown", (e) => { if (e.key === "Enter") $("login-btn").click(); });
 async function doLogout() {
   const wasGuest = isGuest();
   try { await api("/auth/logout", { method: "POST" }); } catch (e) {}
-  key = ""; sessionStorage.removeItem("portal_key"); clearInterval(pollTimer);
+  key = ""; keyRestored = false; clearSavedKey(); clearInterval(pollTimer);
   if (wasGuest) { location.replace(location.pathname); return; }
   closeSheet(); showLogin();
 }
 $("logout-btn").onclick = doLogout;
 $("logout-btn-mobile").onclick = doLogout;
+const guestLogoutBtn = $("logout-btn-guest");
+if (guestLogoutBtn) guestLogoutBtn.onclick = doLogout;
 
 let ghTimer = null, ghCountdown = null;
 function ghStop() {
@@ -470,8 +542,8 @@ async function ghPoll(pollId) {
   }
   if (r.status === "ok" && r.session_token) {
     ghStop();
-    key = r.session_token;
-    sessionStorage.setItem("portal_key", key);
+    key = r.session_token; keyRestored = false;
+    saveKey(key);
     boot();
     return;
   }
