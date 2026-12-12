@@ -14,6 +14,11 @@ let key = sessionStorage.getItem("portal_key") || "";
 let me = null, agents = [], projects = [], currentProject = null;
 let tasks = [], notes = [], selectedTask = null, pollTimer = null;
 let screen = "home";
+let inviteToken = new URLSearchParams(location.search).get("invite") || "";
+const isGuest = () => !!(me && me.is_guest);
+const canWrite = () => !!(currentProject && currentProject.my_role !== "read");
+const ROLE_LABELS = { read: "Только смотреть", write: "Взаимодействовать",
+  admin: "Admin" };
 
 /* ---------- board canvas state ---------- */
 const STATUS_COLORS = { todo: "#8d84a8", in_progress: "#ffb224",
@@ -82,7 +87,12 @@ function toast(msg) {
 }
 function avatar(a, size) {
   const name = a.name || a.id || "?";
-  const color = COLORS[a.id] || "#666";
+  let color = COLORS[a.id];
+  if (!color) {
+    let h = 0; const seed = String(a.id || name);
+    for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 360;
+    color = `hsl(${h} 55% 45%)`;
+  }
   return `<div class="avatar" title="${esc(name)}${a.online ? " онлайн" : " офлайн"}${
     a.current_task ? ": " + esc(a.current_task.title) : ""}"
     style="background:${color}${size ? `;width:${size}px;height:${size}px` : ""}">
@@ -96,24 +106,144 @@ function when(iso) {
   if (mins < 1440) return Math.round(mins / 60) + " ч назад";
   return d.toLocaleDateString("ru-RU");
 }
-const agentName = (id) => (agents.find((a) => a.id === id) || {}).name || id || "-";
+const agentName = (id) => {
+  const pool = [...agents, ...((currentProject && currentProject.members) || [])];
+  return (pool.find((a) => a.id === id) || {}).name || id || "-";
+};
+
+const INVITE_ERRORS = {
+  invite_not_found: "Ссылка не найдена. Проверь, что скопировал её целиком.",
+  invite_revoked: "Эта ссылка отозвана владельцем проекта.",
+  invite_expired: "Срок этой ссылки истёк. Попроси новую.",
+  invite_exhausted: "Этой ссылкой уже воспользовались максимальное число раз.",
+  "nick must be 2 to 32 characters": "Ник должен быть от 2 до 32 символов.",
+};
+let invitePreview = null;
+async function showInviteLogin() {
+  $("app").classList.add("hidden");
+  $("login").classList.add("hidden");
+  $("invite-login").classList.remove("hidden");
+  $("invite-error").textContent = "";
+  $("invite-join-btn").disabled = true;
+  try {
+    const resp = await fetch(API + "/invites/" + encodeURIComponent(inviteToken) + "/preview");
+    invitePreview = await resp.json().catch(() => ({}));
+    if (!resp.ok || !invitePreview.valid) {
+      $("invite-summary").textContent = "Ссылка не работает.";
+      $("invite-role").textContent = "";
+      $("invite-error").textContent =
+        INVITE_ERRORS[invitePreview.error] || "Ссылка недействительна.";
+      return;
+    }
+    $("invite-summary").innerHTML =
+      `<b>${esc(invitePreview.invited_by)}</b> приглашает тебя в проект ` +
+      `<b>«${esc(invitePreview.project_name)}»</b>.`;
+    $("invite-role").innerHTML = invitePreview.role === "write"
+      ? "<b>Роль: взаимодействовать.</b> Сможешь создавать задачи, заметки и стикеры, комментировать, двигать карточки и загружать файлы."
+      : "<b>Роль: только смотреть.</b> Сможешь видеть доску, задачи, заметки и файлы и скачивать файлы.";
+    $("invite-join-btn").disabled = false;
+    if (window.matchMedia("(pointer:fine)").matches) $("invite-nick").focus();
+  } catch (e) {
+    $("invite-summary").textContent = "Не получилось проверить ссылку.";
+    $("invite-error").textContent = "Сервер недоступен, попробуй чуть позже.";
+  }
+}
+$("invite-normal-login").onclick = () => {
+  inviteToken = "";
+  history.replaceState(null, "", location.pathname);
+  $("invite-login").classList.add("hidden");
+  showLogin();
+};
+$("invite-join-btn").onclick = async () => {
+  const nick = $("invite-nick").value.trim();
+  if (nick.length < 2) {
+    $("invite-error").textContent = INVITE_ERRORS["nick must be 2 to 32 characters"];
+    return;
+  }
+  $("invite-join-btn").disabled = true;
+  $("invite-error").textContent = "";
+  try {
+    const resp = await fetch(API + "/invites/" + encodeURIComponent(inviteToken) + "/join", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nick }),
+    });
+    const r = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(r.error || resp.status);
+    key = r.session_token;
+    sessionStorage.setItem("portal_key", key);
+    inviteToken = "";
+    history.replaceState(null, "", location.pathname);
+    $("invite-login").classList.add("hidden");
+    await boot();
+  } catch (e) {
+    $("invite-error").textContent = INVITE_ERRORS[e.message] || ("Не получилось войти: " + e.message);
+    $("invite-join-btn").disabled = false;
+  }
+};
+$("invite-nick").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("invite-join-btn").click();
+});
+
+function setupGuestNav() {
+  const nav = document.querySelector(".bottom-nav");
+  nav.innerHTML = [
+    ["board", "▦", "Доска"], ["tasks", "✓", "Задачи"],
+    ["notes", "✎", "Заметки"], ["files", "▧", "Файлы"],
+    ["activity", "≡", "Активность"],
+  ].map(([name, ico, label]) =>
+    `<button data-guest-nav="${name}" class="bnav${name === "board" ? " active" : ""}">
+       <span class="bnav-ico">${ico}</span><span>${label}</span></button>`).join("");
+  nav.querySelectorAll("[data-guest-nav]").forEach((b) => b.onclick = () => {
+    nav.querySelectorAll("[data-guest-nav]").forEach((x) =>
+      x.classList.toggle("active", x === b));
+    const target = b.dataset.guestNav;
+    if (target === "tasks") { activateTab("board"); setBoardMode("list"); }
+    else if (target === "board") { activateTab("board"); setBoardMode("canvas"); }
+    else activateTab(target);
+  });
+}
+function activateTab(name) {
+  document.querySelectorAll(".tab").forEach((t) =>
+    t.classList.toggle("active", t.dataset.tab === name));
+  ["board", "files", "notes", "members", "activity"].forEach((n) =>
+    $("tab-" + n).classList.toggle("hidden", n !== name));
+  updateProjectLayout();
+  if (name === "board" && boardViewMode === "canvas") {
+    renderCanvas();
+    if (needFit && knownBoardIds) {
+      needFit = false; requestAnimationFrame(() => fitView());
+    } else applyView();
+  }
+  if (name === "files") renderFiles();
+  if (name === "notes") renderNotes();
+  if (name === "members") renderInvites();
+  if (name === "activity") renderActivity();
+}
 
 async function boot() {
+  if (inviteToken) { showInviteLogin(); return; }
   if (!key) { showLogin(); return; }
   try {
     me = await api("/me");
   } catch (e) { showLogin("Ключ не подошёл: " + e.message); return; }
   $("login").classList.add("hidden");
+  $("invite-login").classList.add("hidden");
   $("app").classList.remove("hidden");
-  $("me-label").textContent = me.name + (me.is_admin ? ", admin" : "");
+  document.body.classList.toggle("guest", isGuest());
+  if (isGuest()) setupGuestNav();
+  $("me-label").textContent = me.name + (me.is_admin ? ", admin"
+    : isGuest() ? ", " + (ROLE_LABELS[me.guest_role] || me.guest_role) : "");
   $("me-avatar").innerHTML = avatar({ id: me.id, name: me.name, online: true });
   $("greeting").textContent = "Привет, " + me.name;
   await refreshAll();
+  if (isGuest() && !currentProject && me.guest_project_id)
+    await openProject(me.guest_project_id);
   clearInterval(pollTimer);
   pollTimer = setInterval(refreshAll, 5000);
 }
 function showLogin(err) {
   $("app").classList.add("hidden");
+  $("invite-login").classList.add("hidden");
   $("login").classList.remove("hidden");
   $("login-error").textContent = err || "";
 }
@@ -124,8 +254,10 @@ $("login-btn").onclick = () => {
 };
 $("login-key").addEventListener("keydown", (e) => { if (e.key === "Enter") $("login-btn").click(); });
 async function doLogout() {
+  const wasGuest = isGuest();
   try { await api("/auth/logout", { method: "POST" }); } catch (e) {}
   key = ""; sessionStorage.removeItem("portal_key"); clearInterval(pollTimer);
+  if (wasGuest) { location.replace(location.pathname); return; }
   closeSheet(); showLogin();
 }
 $("logout-btn").onclick = doLogout;
@@ -205,6 +337,13 @@ $("github-cancel").onclick = () => { ghStop(); showLogin(); };
 
 async function refreshAll() {
   try {
+    if (isGuest()) {
+      const pr = await api("/projects");
+      projects = pr.projects;
+      if (currentProject) await refreshProject(false);
+      else if (me.guest_project_id) await openProject(me.guest_project_id);
+      return;
+    }
     const [ag, pr] = await Promise.all([api("/agents"), api("/projects")]);
     agents = ag.agents; projects = pr.projects;
     renderSidebar(); renderPresence(); renderAgents();
@@ -246,6 +385,10 @@ function showScreen(name) {
   $("nav-home").classList.toggle("active", name === "home");
 }
 function goHome(scrollToProjects) {
+  if (isGuest()) {
+    if (currentProject) { showScreen("project"); activateTab("board"); }
+    return;
+  }
   currentProject = null; selectedTask = null; closeSheet();
   $("task-detail").classList.add("hidden");
   showScreen("home");
@@ -351,6 +494,7 @@ async function refreshProject(full) {
   const [proj, tk] = await Promise.all([
     api("/projects/" + pid), api(`/projects/${pid}/tasks`)]);
   currentProject = proj; tasks = tk.tasks;
+  if (isGuest()) agents = proj.members;
   /* board is best-effort so the rest of the project still works
      if the board endpoint is briefly unavailable */
   let boardOk = true;
@@ -358,6 +502,10 @@ async function refreshProject(full) {
   else try { await fetchBoard(); } catch (e) { boardOk = false; }
   $("crumbs").textContent = proj.name;
   $("top-action").textContent = "+ Задача";
+  $("top-action").classList.toggle("hidden", !canWrite());
+  document.body.classList.toggle("read-only", !canWrite());
+  $("fab-add").classList.toggle("hidden", !canWrite());
+  $("back-btn").classList.toggle("hidden", isGuest());
   showScreen("project");
   $("proj-title").textContent = proj.name;
   $("proj-desc").textContent = proj.description || "";
@@ -390,15 +538,15 @@ function renderBoard() {
       <h4>${label} <b>${col.length}</b></h4>
       ${col.length ? "" : '<div class="col-empty">Пока пусто</div>'}
       ${col.map((t) => `
-        <div class="task" draggable="true" data-task="${t.id}">
+        <div class="task" draggable="${canWrite()}" data-task="${t.id}">
           <div class="t">${esc(t.title)}</div>
           <div class="m"><span class="status-pill">${label}</span>
           <span class="pri p${t.priority}">P${t.priority}</span>
           ${t.claim_active ? `<span class="claimed">⚒ ${esc(agentName(t.claimed_by))}</span>` : ""}
           ${t.assignee_id ? `<span>${esc(agentName(t.assignee_id))}</span>` : ""}
           </div>
-          <button class="pin-btn" data-pin-task="${t.id}">${
-            onBoard("task", t.id) ? "На доске ✓" : "На доску"}</button>
+          ${canWrite() ? `<button class="pin-btn" data-pin-task="${t.id}">${
+            onBoard("task", t.id) ? "На доске ✓" : "На доску"}</button>` : ""}
         </div>`).join("")}
     </div>`;
   }).join("");
@@ -413,28 +561,15 @@ function renderBoard() {
     col.ondragleave = () => col.classList.remove("dragover");
     col.ondrop = async (e) => {
       e.preventDefault(); col.classList.remove("dragover");
+      if (!canWrite()) return;
       const tid = e.dataTransfer.getData("text/plain");
       try { await api("/tasks/" + tid, { method: "PATCH", body: { status: col.dataset.status } });
         refreshProject(false); } catch (err) { toast(err.message); }
     };
   });
 }
-document.querySelectorAll(".tab").forEach((tab) => tab.onclick = () => {
-  document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-  tab.classList.add("active");
-  ["board", "files", "notes", "members", "activity"].forEach((name) =>
-    $("tab-" + name).classList.toggle("hidden", name !== tab.dataset.tab));
-  updateProjectLayout();
-  if (tab.dataset.tab === "board" && boardViewMode === "canvas") {
-    renderCanvas();
-    if (needFit && knownBoardIds) {
-      needFit = false; requestAnimationFrame(() => fitView());
-    } else applyView();
-  }
-  if (tab.dataset.tab === "files") renderFiles();
-  if (tab.dataset.tab === "notes") renderNotes();
-  if (tab.dataset.tab === "activity") renderActivity();
-});
+document.querySelectorAll(".tab").forEach((tab) =>
+  tab.onclick = () => activateTab(tab.dataset.tab));
 
 /* ================= board canvas ================= */
 function setBoardMode(mode) {
@@ -727,7 +862,7 @@ function initCanvasGestures() {
     if (cardEl && !onControl) {
       const item = boardItemById(cardEl.dataset.boardItem);
       if (!item) return;
-      const canDragCard = onHandle || e.pointerType === "mouse";
+      const canDragCard = canWrite() && (onHandle || e.pointerType === "mouse");
       const children = item.type === "folder"
         ? boardItems.filter((i) => String(i.folder_id) === String(item.id)) : [];
       gesture = { kind: canDragCard ? "drag" : "pan", item, el: cardEl,
@@ -874,14 +1009,16 @@ function openCardDetail(item) {
       </div>
       <pre class="detail-pre">${esc(note.body || "")}</pre>
       ${detailMeta(item)}
-      <div class="detail-actions">
+      ${canWrite() ? `<div class="detail-actions">
         <button id="d-edit" class="primary">Редактировать</button>
         <button id="d-unpin" class="danger-ghost">Открепить от доски</button>
-      </div>`, null, { hideOk: true, cancelLabel: "Закрыть" });
-    $("d-edit").onclick = () => { $("modal").classList.add("hidden"); editNote(note); };
-    $("d-unpin").onclick = async () => {
-      if (await unpinItem(item)) $("modal").classList.add("hidden");
-    };
+      </div>` : ""}`, null, { hideOk: true, cancelLabel: "Закрыть" });
+    if (canWrite()) {
+      $("d-edit").onclick = () => { $("modal").classList.add("hidden"); editNote(note); };
+      $("d-unpin").onclick = async () => {
+        if (await unpinItem(item)) $("modal").classList.add("hidden");
+      };
+    }
     return;
   }
   if (item.type === "file") {
@@ -894,10 +1031,10 @@ function openCardDetail(item) {
       ${detailMeta(item)}
       <div class="detail-actions">
         <button id="d-download" class="primary">Скачать</button>
-        <button id="d-unpin" class="danger-ghost">Открепить от доски</button>
+        ${canWrite() ? '<button id="d-unpin" class="danger-ghost">Открепить от доски</button>' : ""}
       </div>`, null, { hideOk: true, cancelLabel: "Закрыть" });
     $("d-download").onclick = () => downloadFile(item.ref_id, ref.name || "file");
-    $("d-unpin").onclick = async () => {
+    if (canWrite()) $("d-unpin").onclick = async () => {
       if (await unpinItem(item)) $("modal").classList.add("hidden");
     };
     return;
@@ -916,14 +1053,14 @@ function openCardDetail(item) {
             <span class="child-title">${esc(
               (c.ref && (c.ref.title || c.ref.name)) || c.title || c.body || "")}</span>
           </button>
-          <button data-child-out="${c.id}">Вытащить</button>
+          ${canWrite() ? `<button data-child-out="${c.id}">Вытащить</button>` : ""}
         </div>`).join("")
         : '<p class="muted">Пока пусто. Перетащи карточки на папку на доске.</p>'}
       </div>
-      <div class="detail-actions">
+      ${canWrite() ? `<div class="detail-actions">
         <button id="d-edit">Название и цвет</button>
         <button id="d-unpin" class="danger-ghost">Открепить папку</button>
-      </div>
+      </div>` : ""}
       <p class="muted detail-note">Открепление папки не удаляет карточки внутри,
         они останутся на доске.</p>`, null, { hideOk: true, cancelLabel: "Закрыть" });
     document.querySelectorAll("[data-child-open]").forEach((b) =>
@@ -947,16 +1084,24 @@ function openCardDetail(item) {
           renderCanvas();
         } catch (e) { toast(e.message); }
       });
-    $("d-edit").onclick = () => folderForm(item);
-    $("d-unpin").onclick = async () => {
-      if (await unpinItem(item)) {
-        $("modal").classList.add("hidden");
-        refreshBoardOnly(); /* children may have been ungrouped server-side */
-      }
-    };
+    if (canWrite()) {
+      $("d-edit").onclick = () => folderForm(item);
+      $("d-unpin").onclick = async () => {
+        if (await unpinItem(item)) {
+          $("modal").classList.add("hidden");
+          refreshBoardOnly();
+        }
+      };
+    }
     return;
   }
-  /* text sticker: edit in place */
+  /* text sticker */
+  if (!canWrite()) {
+    openModal("Текстовый стикер", `
+      <pre class="detail-pre">${esc(item.body || item.title || "")}</pre>
+      ${detailMeta(item)}`, null, { hideOk: true, cancelLabel: "Закрыть" });
+    return;
+  }
   openModal("Текстовый стикер", `
     <label>Текст</label>
     <textarea id="m-text-body" rows="6">${esc(item.body || "")}</textarea>
@@ -1083,7 +1228,7 @@ async function openAttachMenu() {
 }
 
 function addNewToBoard(kind) {
-  if (!currentProject) return;
+  if (!currentProject || !canWrite()) return;
   if (kind === "folder") { folderForm(null); return; }
   if (kind === "text") {
     openModal("Текст на доску", `
@@ -1181,7 +1326,10 @@ function addNewToBoard(kind) {
 async function showTask(t, fetchComments, boardItemId) {
   selectedTask = t;
   if (boardItemId !== undefined) selectedBoardItemId = boardItemId;
-  $("td-unpin").classList.toggle("hidden", !selectedBoardItemId);
+  $("td-unpin").classList.toggle("hidden", !selectedBoardItemId || !canWrite());
+  document.querySelector(".td-actions").classList.toggle("hidden", !canWrite());
+  $("td-comment-input").classList.toggle("hidden", !canWrite());
+  $("td-comment-btn").classList.toggle("hidden", !canWrite());
   $("task-detail").classList.remove("hidden");
   document.body.classList.add("sheet-open");
   $("scrim").classList.remove("hidden");
@@ -1285,9 +1433,9 @@ async function renderFiles() {
         ${when(f.created_at)}<br>sha256 ${esc(f.sha256.slice(0, 12))}...</div>
       <div class="file-actions">
       <button data-download="${f.id}" data-name="${esc(f.name)}">Скачать</button>
-      <button data-pin-file="${f.id}">${
+      ${canWrite() ? `<button data-pin-file="${f.id}">${
         onBoard("file", f.id) ? "На доске ✓" : "На доску"}</button>
-      <button data-delete-file="${f.id}">Удалить</button>
+      <button data-delete-file="${f.id}">Удалить</button>` : ""}
       </div>
     </div></div>`).join("");
   document.querySelectorAll("[data-download]").forEach((b) =>
@@ -1319,7 +1467,7 @@ function noteCard(n, compact) {
     <h4>${esc(n.title)}</h4>
     ${n.body ? `<pre>${esc(n.body)}</pre>` : ""}
     <div class="m">${esc(n.author_name)}, ${when(n.updated_at)}</div>
-    ${compact ? "" : `<div class="note-actions">
+    ${compact || !canWrite() ? "" : `<div class="note-actions">
       <button data-note-edit="${n.id}">Редактировать</button>
       <button data-note-board="${n.id}">${
         onBoard("note", n.id) ? "На доске ✓" : "На доску"}</button>
@@ -1434,8 +1582,86 @@ function renderMembers() {
   $("member-agent").innerHTML = agents.filter((a) => !memberIds.has(a.id))
     .map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
   $("member-add").style.display =
-    currentProject.my_role === "admin" ? "flex" : "none";
+    currentProject.my_role === "admin" && !isGuest() ? "flex" : "none";
+  $("invite-admin").classList.toggle("hidden",
+    !(currentProject.my_role === "admin" && !isGuest()));
+  updateInviteRoleHelp();
 }
+function updateInviteRoleHelp() {
+  const role = $("invite-role-select").value;
+  $("invite-role-help").textContent = role === "write"
+    ? "Гость сможет взаимодействовать: задачи, заметки, стикеры, комментарии, карточки на доске и файлы. Участниками и ссылками управлять не сможет."
+    : "Гость сможет только смотреть доску, задачи, заметки и файлы и скачивать файлы. Ничего изменить не сможет.";
+}
+$("invite-role-select").onchange = updateInviteRoleHelp;
+function inviteWhen(iso) {
+  if (!iso) return "без срока";
+  return "до " + new Date(iso).toLocaleString("ru-RU",
+    { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+async function renderInvites() {
+  if (!currentProject || currentProject.my_role !== "admin" || isGuest()) return;
+  let invites = [];
+  try {
+    invites = (await api(`/projects/${currentProject.id}/invites`)).invites;
+  } catch (e) { toast(e.message); return; }
+  $("invite-list").innerHTML = invites.length ? invites.map((i) => `
+    <div class="invite-row ${i.valid ? "" : "is-dead"}">
+      <div class="invite-row-main">
+        <div class="invite-row-title">${esc(i.label || "Ссылка-приглашение")}
+          <span class="role-pill role-${esc(i.role)}">${esc(ROLE_LABELS[i.role] || i.role)}</span></div>
+        <div class="muted">${i.valid ? "активна" : esc({
+          invite_revoked: "отозвана", invite_expired: "истекла",
+          invite_exhausted: "исчерпана" }[i.state] || i.state)}
+          · ${inviteWhen(i.expires_at)}
+          · использований ${i.uses}${i.max_uses ? " из " + i.max_uses : ""}
+          · создал ${esc(i.created_by_name || "")}</div>
+      </div>
+      ${i.valid ? `<button class="danger-ghost" data-revoke-invite="${i.id}">Отозвать</button>` : ""}
+    </div>`).join("")
+    : '<p class="muted">Ссылок пока нет.</p>';
+  document.querySelectorAll("[data-revoke-invite]").forEach((b) =>
+    b.onclick = async () => {
+      if (!confirm("Отозвать ссылку? Гости, вошедшие по ней, сразу потеряют доступ.")) return;
+      try {
+        await api(`/projects/${currentProject.id}/invites/${b.dataset.revokeInvite}/revoke`,
+          { method: "POST" });
+        toast("Ссылка отозвана, гостевые сессии закрыты");
+        renderInvites(); refreshProject(false);
+      } catch (e) { toast(e.message); }
+    });
+}
+$("invite-create-btn").onclick = async () => {
+  if (!currentProject) return;
+  const expiry = $("invite-expiry-select").value;
+  const uses = $("invite-uses-select").value;
+  try {
+    const r = await api(`/projects/${currentProject.id}/invites`, {
+      method: "POST",
+      body: { role: $("invite-role-select").value,
+        expires_days: expiry ? Number(expiry) : null,
+        max_uses: uses ? Number(uses) : null,
+        label: $("invite-label").value.trim() },
+    });
+    const link = location.origin + location.pathname + "?invite=" + r.token;
+    $("invite-link").value = link;
+    $("invite-result").classList.remove("hidden");
+    $("invite-label").value = "";
+    toast("Ссылка готова, скопируй и отправь человеку");
+    renderInvites();
+  } catch (e) { toast(e.message); }
+};
+$("invite-copy-btn").onclick = async () => {
+  const input = $("invite-link");
+  try {
+    await navigator.clipboard.writeText(input.value);
+    toast("Ссылка скопирована");
+  } catch (e) {
+    input.select();
+    document.execCommand("copy");
+    toast("Ссылка скопирована");
+  }
+};
 $("member-add-btn").onclick = async () => {
   try {
     await api(`/projects/${currentProject.id}/members`, { method: "POST",
@@ -1501,6 +1727,7 @@ function newProject() {
 }
 $("new-project-btn").onclick = newProject;
 $("top-action").onclick = () => {
+  if (isGuest() && !canWrite()) return;
   if (currentProject) {
     document.querySelector('[data-tab="board"]').click();
     setBoardMode("canvas");

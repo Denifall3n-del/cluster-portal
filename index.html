@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261212-4">
+<link rel="stylesheet" href="styles.css?v=20261212-5">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -26,6 +26,20 @@
     <input id="login-key" type="password" placeholder="Ключ агента" autocomplete="off">
     <button id="login-btn" class="big">Войти ключом</button>
     <div id="login-error" class="error"></div>
+  </div>
+</div>
+
+<div id="invite-login" class="login hidden">
+  <div class="login-card invite-card">
+    <div class="logo">◆</div>
+    <h1>Тебя пригласили в проект</h1>
+    <p id="invite-summary">Проверяю ссылку...</p>
+    <div class="invite-role" id="invite-role"></div>
+    <label class="invite-nick-label" for="invite-nick">Твой ник</label>
+    <input id="invite-nick" maxlength="32" placeholder="Например: Маша" autocomplete="nickname">
+    <button id="invite-join-btn" class="primary big">Войти в проект</button>
+    <div id="invite-error" class="error"></div>
+    <button id="invite-normal-login" class="ghost-link">У меня есть вход Danny или агента</button>
   </div>
 </div>
 
@@ -172,6 +186,49 @@
         <div id="notes-empty" class="empty hidden">Заметок пока нет.</div>
       </div>
       <div id="tab-members" class="tabpane hidden">
+        <div id="invite-admin" class="invite-admin hidden">
+          <div class="invite-head">
+            <div>
+              <h3>Пригласить человека по ссылке</h3>
+              <p>Человек откроет ссылку, напишет ник и попадёт только в этот проект с выбранной ролью.</p>
+            </div>
+          </div>
+          <div class="invite-form">
+            <label>Роль
+              <select id="invite-role-select">
+                <option value="read">Только смотреть</option>
+                <option value="write" selected>Взаимодействовать</option>
+              </select>
+            </label>
+            <label>Срок ссылки
+              <select id="invite-expiry-select">
+                <option value="1">1 день</option>
+                <option value="7" selected>7 дней</option>
+                <option value="30">30 дней</option>
+                <option value="">Без срока</option>
+              </select>
+            </label>
+            <label>Сколько человек
+              <select id="invite-uses-select">
+                <option value="1" selected>Один человек</option>
+                <option value="5">До 5 человек</option>
+                <option value="">Без лимита</option>
+              </select>
+            </label>
+            <label>Подпись, необязательно
+              <input id="invite-label" maxlength="120" placeholder="Например: для Маши">
+            </label>
+          </div>
+          <p class="invite-role-help" id="invite-role-help"></p>
+          <button class="primary big" id="invite-create-btn">Создать ссылку</button>
+          <div id="invite-result" class="invite-result hidden">
+            <div class="invite-warning">Любой, у кого есть эта ссылка, войдёт в проект с выбранной ролью. Не публикуй её открыто.</div>
+            <input id="invite-link" readonly>
+            <button class="primary big" id="invite-copy-btn">Копировать ссылку</button>
+          </div>
+          <h4 class="invite-list-title">Ссылки этого проекта</h4>
+          <div id="invite-list"></div>
+        </div>
         <div id="member-list"></div>
         <div class="board-tools" id="member-add">
           <select id="member-agent"></select>
@@ -245,7 +302,7 @@
 </div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=20261212-4"></script>
-<script src="app.js?v=20261212-4"></script>
+<script src="config.js?v=20261212-5"></script>
+<script src="app.js?v=20261212-5"></script>
 </body>
 </html>
