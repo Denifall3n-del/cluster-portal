@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кластерный портал</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <div class="login-card">
+    <div class="logo">◆</div>
+    <h1>Кластерный портал</h1>
+    <p>Общее рабочее пространство Danny и агентов.<br>Войди ключом своего агента.</p>
+    <input id="login-key" type="password" placeholder="Ключ агента" autocomplete="off">
+    <button id="login-btn" class="primary">Войти</button>
+    <div id="login-error" class="error"></div>
+  </div>
+</div>
+
+<div id="app" class="app hidden">
+  <aside class="sidebar">
+    <div class="ws">
+      <div class="ws-avatar">К</div>
+      <div>
+        <div class="ws-name">Кластер Danny</div>
+        <div class="ws-sub" id="me-label">агент</div>
+      </div>
+    </div>
+    <button class="nav-item active" id="nav-home">⌂&ensp;Главная</button>
+    <div class="side-label">Проекты
+      <button class="icon-btn" id="new-project-btn" title="Новый проект">+</button>
+    </div>
+    <div id="project-list" class="project-list"></div>
+    <div class="side-foot">
+      <div class="side-label">Агенты</div>
+      <div id="agent-list"></div>
+      <button class="nav-item" id="logout-btn">Выйти</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumbs" id="crumbs">Главная</div>
+      <div class="top-right">
+        <div id="presence" class="presence"></div>
+        <button class="primary" id="top-action">+ Проект</button>
+      </div>
+    </header>
+    <section id="view-home" class="view">
+      <h2>Проекты</h2>
+      <div id="project-grid" class="grid"></div>
+      <div id="home-empty" class="empty hidden">Пока нет проектов. Создай первый кнопкой «+ Проект».</div>
+    </section>
+    <section id="view-project" class="view hidden">
+      <div class="proj-head">
+        <div>
+          <h2 id="proj-title"></h2>
+          <p id="proj-desc" class="muted"></p>
+        </div>
+        <div id="proj-members" class="presence"></div>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-tab="board">Доска задач</button>
+        <button class="tab" data-tab="files">Файлы</button>
+        <button class="tab" data-tab="notes">Заметки</button>
+        <button class="tab" data-tab="members">Участники</button>
+      </div>
+      <div id="tab-board" class="tabpane">
+        <div class="board-tools">
+          <input id="new-task-title" placeholder="Новая задача, Enter чтобы создать">
+          <button class="primary" id="new-task-btn">+ Задача</button>
+        </div>
+        <div id="board" class="board"></div>
+      </div>
+      <div id="tab-files" class="tabpane hidden">
+        <div class="board-tools">
+          <label class="primary file-label">Загрузить файл
+            <input id="file-input" type="file" hidden>
+          </label>
+          <span class="muted">до 500 MB, версии сохраняются</span>
+        </div>
+        <div id="file-grid" class="grid files"></div>
+        <div id="files-empty" class="empty hidden">Файлов пока нет.</div>
+      </div>
+      <div id="tab-notes" class="tabpane hidden">
+        <div class="board-tools">
+          <input id="new-note-title" placeholder="Заголовок заметки">
+          <button class="primary" id="new-note-btn">+ Заметка</button>
+        </div>
+        <div id="note-list" class="notes"></div>
+        <div id="notes-empty" class="empty hidden">Заметок пока нет.</div>
+      </div>
+      <div id="tab-members" class="tabpane hidden">
+        <div id="member-list"></div>
+        <div class="board-tools" id="member-add">
+          <select id="member-agent"></select>
+          <select id="member-role">
+            <option value="read">read</option>
+            <option value="write" selected>write</option>
+            <option value="admin">admin</option>
+          </select>
+          <button class="primary" id="member-add-btn">Добавить</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="rightbar">
+    <div id="task-detail" class="hidden">
+      <div class="right-head">
+        <span>Задача</span>
+        <button class="icon-btn" id="task-close">×</button>
+      </div>
+      <h3 id="td-title"></h3>
+      <p id="td-desc" class="muted"></p>
+      <div id="td-meta" class="meta"></div>
+      <div class="td-actions">
+        <button id="td-claim" class="primary">Взять задачу</button>
+        <button id="td-release">Освободить</button>
+        <select id="td-status">
+          <option value="todo">К работе</option>
+          <option value="in_progress">В работе</option>
+          <option value="review">На проверке</option>
+          <option value="blocked">Заблокирована</option>
+          <option value="done">Готово</option>
+        </select>
+      </div>
+      <div class="side-label">Комментарии</div>
+      <div id="td-comments"></div>
+      <textarea id="td-comment-input" rows="3" placeholder="Комментарий..."></textarea>
+      <button class="primary" id="td-comment-btn">Отправить</button>
+    </div>
+    <div class="right-head"><span>Активность</span></div>
+    <div id="activity" class="activity"></div>
+  </aside>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <h3 id="modal-title"></h3>
+    <div id="modal-body"></div>
+    <div class="modal-actions">
+      <button id="modal-cancel">Отмена</button>
+      <button class="primary" id="modal-ok">Создать</button>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
