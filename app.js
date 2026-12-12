@@ -43,7 +43,15 @@ const CLAIMABLE_AGENT_IDS = ["elektronik", "claude-code", "codex"];
 const isGuest = () => !!(me && me.is_guest);
 const canWrite = () => !!(currentProject && currentProject.my_role !== "read");
 const ROLE_LABELS = { read: "Только смотреть", write: "Взаимодействовать",
-  admin: "Admin" };
+  admin: "Админ проекта" };
+const ROLE_HELP = {
+  read: "видит доску, задачи, заметки и файлы, ничего не меняет",
+  write: "работает с контентом: задачи, заметки, стикеры, файлы",
+  admin: "управляет участниками и ссылками именно этого проекта",
+};
+const roleOptions = (selected) => ["read", "write", "admin"].map((r) =>
+  `<option value="${r}" ${r === selected ? "selected" : ""}>${ROLE_LABELS[r]}</option>`).join("");
+let availableAgents = [], membersSignature = "", pendingInviteLink = "";
 
 /* ---------- board canvas state ---------- */
 const STATUS_COLORS = { todo: "#8d84a8", in_progress: "#ffb224",
@@ -174,7 +182,9 @@ async function showInviteLogin() {
     $("invite-summary").innerHTML =
       `<b>${esc(invitePreview.invited_by)}</b> приглашает тебя в проект ` +
       `<b>«${esc(invitePreview.project_name)}»</b>.`;
-    $("invite-role").innerHTML = invitePreview.role === "write"
+    $("invite-role").innerHTML = invitePreview.role === "admin"
+      ? "<b>Роль: админ проекта.</b> Сможешь работать с контентом, приглашать людей по ссылкам и менять роли участников именно этого проекта. Чужие проекты останутся закрыты."
+      : invitePreview.role === "write"
       ? "<b>Роль: взаимодействовать.</b> Сможешь создавать задачи, заметки и стикеры, комментировать, двигать карточки и загружать файлы."
       : "<b>Роль: только смотреть.</b> Сможешь видеть доску, задачи, заметки и файлы и скачивать файлы.";
     $("invite-join-btn").disabled = false;
@@ -408,7 +418,7 @@ function setupGuestNav() {
   nav.innerHTML = [
     ["board", "▦", "Доска"], ["tasks", "✓", "Задачи"],
     ["notes", "✎", "Заметки"], ["files", "▧", "Файлы"],
-    ["activity", "≡", "Активность"],
+    ["members", "◎", "Участники"], ["activity", "≡", "Активность"],
   ].map(([name, ico, label]) =>
     `<button data-guest-nav="${name}" class="bnav${name === "board" ? " active" : ""}">
        <span class="bnav-ico">${ico}</span><span>${label}</span></button>`).join("");
@@ -435,7 +445,7 @@ function activateTab(name) {
   }
   if (name === "files") renderFiles();
   if (name === "notes") renderNotes();
-  if (name === "members") renderInvites();
+  if (name === "members") { fetchAvailableAgents().then(renderMembers); renderInvites(); }
   if (name === "activity") renderActivity();
 }
 
@@ -599,7 +609,17 @@ async function refreshAll() {
     else if (screen === "agents") { showScreen("agents"); renderActivity(); }
     else if (screen === "activity") { showScreen("activity"); renderActivity(); }
     else { renderHome(); renderActivity(); }
-  } catch (e) { /* polling is best-effort */ }
+  } catch (e) {
+    if (e.status === 403 && isGuest()) {
+      clearInterval(pollTimer); key = ""; clearSavedKey();
+      showLogin("Доступ к проекту закрыт: тебя убрали из участников или ссылка отозвана.");
+    } else if (e.status === 403 && currentProject) {
+      currentProject = null; selectedTask = null; closeSheet();
+      toast("Доступ к проекту закрыт, тебя убрали из участников");
+      showScreen("home"); renderHome();
+    }
+    /* other polling errors are best-effort */
+  }
 }
 function renderPresence() {
   $("presence").innerHTML = agents.map((a) => avatar(a)).join("");
@@ -701,7 +721,9 @@ function renderHome() {
       <div class="body">
         <div class="name">${esc(p.name)}</div>
         <div class="desc">${esc(p.description || "")}</div>
-        <div class="meta-row"><span>задач открыто <b>${p.open_tasks}</b></span>
+        <div class="meta-row"><span class="role-pill role-${esc(p.my_role)}">${
+          esc(ROLE_LABELS[p.my_role] || p.my_role)}</span>
+        <span>задач открыто <b>${p.open_tasks}</b></span>
         <span>файлов <b>${p.files_count}</b></span><span>участников <b>${p.members_count}</b></span></div>
       </div>
     </button>`).join("");
@@ -716,6 +738,7 @@ async function openProject(id) {
   $("task-detail").classList.add("hidden");
   /* project always opens on the canvas board */
   boardItems = []; knownBoardIds = null; highlightUntil.clear();
+  membersSignature = ""; availableAgents = [];
   view = { x: 0, y: 0, k: 1 }; needFit = true; pinnedOpen = false;
   setBoardMode("canvas");
   document.querySelectorAll(".tab").forEach((t) =>
@@ -725,6 +748,14 @@ async function openProject(id) {
   updateProjectLayout();
   await refreshProject(true);
   renderSidebar();
+  if (pendingInviteLink) {
+    const link = pendingInviteLink; pendingInviteLink = "";
+    activateTab("members");
+    await renderInvites();
+    $("invite-link").value = link;
+    $("invite-result").classList.remove("hidden");
+    toast("Проект создан. Ссылка-приглашение готова, скопируй и отправь человеку");
+  }
 }
 async function fetchBoard() {
   if (!currentProject) return;
@@ -749,7 +780,7 @@ async function refreshProject(full) {
   const [proj, tk] = await Promise.all([
     api("/projects/" + pid), api(`/projects/${pid}/tasks`)]);
   currentProject = proj; tasks = tk.tasks;
-  if (isGuest()) agents = proj.members;
+  if (isGuest()) { agents = proj.members; me.guest_role = proj.my_role; }
   /* board is best-effort so the rest of the project still works
      if the board endpoint is briefly unavailable */
   let boardOk = true;
@@ -1824,27 +1855,96 @@ function editNote(note) {
   });
 }
 
+async function fetchAvailableAgents() {
+  if (!currentProject || currentProject.my_role !== "admin") {
+    availableAgents = []; return;
+  }
+  try {
+    availableAgents =
+      (await api(`/projects/${currentProject.id}/available-agents`)).agents || [];
+  } catch (e) { availableAgents = []; }
+}
 function renderMembers() {
   if (!currentProject) return;
-  $("member-list").innerHTML = currentProject.members.map((m) => `
-    <div class="member-row">${avatar(m)}
-      <div class="member-text"><div>${esc(m.name)}</div>
-      <div class="muted">${m.online ? "онлайн" : "офлайн"}${
-        m.current_task ? ", работает: " + esc(m.current_task.title) : ""}</div></div>
-      <span class="muted">${esc(m.role)}</span>
-    </div>`).join("");
-  const memberIds = new Set(currentProject.members.map((m) => m.id));
-  $("member-agent").innerHTML = agents.filter((a) => !memberIds.has(a.id))
-    .map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
-  $("member-add").style.display =
-    currentProject.my_role === "admin" && !isGuest() ? "flex" : "none";
-  $("invite-admin").classList.toggle("hidden",
-    !(currentProject.my_role === "admin" && !isGuest()));
+  const isAdmin = currentProject.my_role === "admin";
+  const admins = currentProject.members.filter((m) => m.role === "admin").length;
+  const sig = JSON.stringify([currentProject.id, currentProject.my_role,
+    currentProject.members.map((m) => [m.id, m.role, m.online]),
+    availableAgents.map((a) => a.id)]);
+  if (sig !== membersSignature) {
+    membersSignature = sig;
+    $("member-list").innerHTML = currentProject.members.map((m) => {
+      const soleAdmin = m.role === "admin" && admins <= 1;
+      const protectedMember = m.is_owner || soleAdmin;
+      const kindLabel = m.is_owner ? "владелец портала"
+        : m.is_guest ? "человек по приглашению"
+        : m.kind === "human" ? "человек" : "агент";
+      return `
+      <div class="member-row">${avatar(m)}
+        <div class="member-text">
+          <div class="member-name">${esc(m.name)}
+            <span class="role-pill role-${esc(m.role)}">${esc(ROLE_LABELS[m.role] || m.role)}</span></div>
+          <div class="muted">${esc(kindLabel)} · ${m.online ? "онлайн" : "офлайн"}${
+            m.current_task ? ", работает: " + esc(m.current_task.title) : ""}${
+            soleAdmin && !m.is_owner ? " · последний админ проекта" : ""}</div>
+        </div>
+        ${isAdmin ? `<div class="member-controls">
+          <select data-member-role="${esc(m.id)}" aria-label="Роль участника ${esc(m.name)}"
+            ${m.is_owner ? "disabled" : ""}>${roleOptions(m.role)}</select>
+          <button class="danger-ghost" data-member-remove="${esc(m.id)}"
+            ${protectedMember ? "disabled" : ""}>Убрать</button>
+        </div>` : ""}
+      </div>`;
+    }).join("");
+    document.querySelectorAll("[data-member-role]").forEach((sel) =>
+      sel.onchange = async () => {
+        const member = currentProject.members.find((m) => m.id === sel.dataset.memberRole);
+        try {
+          await api(`/projects/${currentProject.id}/members`, { method: "POST",
+            body: { agent_id: sel.dataset.memberRole, role: sel.value } });
+          toast(`Роль обновлена: ${member ? member.name : ""}, ${ROLE_LABELS[sel.value]}`);
+          membersSignature = "";
+          await refreshProject(false);
+          if (!isGuest()) refreshAll();
+        } catch (e) {
+          toast(e.message === "last_admin_cannot_be_demoted"
+            ? "Нельзя понизить последнего админа проекта. Сначала дай админку ещё кому-то."
+            : e.message);
+          membersSignature = ""; renderMembers();
+        }
+      });
+    document.querySelectorAll("[data-member-remove]").forEach((b) =>
+      b.onclick = async () => {
+        const member = currentProject.members.find((m) => m.id === b.dataset.memberRemove);
+        if (!confirm(`Убрать ${member ? member.name : "участника"} из проекта? ` +
+          "Доступ к доске, файлам и активности закроется сразу.")) return;
+        try {
+          await api(`/projects/${currentProject.id}/members/${b.dataset.memberRemove}`,
+            { method: "DELETE" });
+          toast("Участник убран, доступ закрыт");
+          membersSignature = "";
+          await fetchAvailableAgents();
+          await refreshProject(false);
+        } catch (e) {
+          toast(e.message === "last_admin_cannot_be_removed"
+            ? "Нельзя убрать последнего админа проекта."
+            : e.message);
+        }
+      });
+    $("member-agent").innerHTML = availableAgents
+      .map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+    $("member-add-empty").classList.toggle("hidden", availableAgents.length > 0);
+    $("member-add-btn").disabled = availableAgents.length === 0;
+  }
+  $("member-add").style.display = isAdmin ? "block" : "none";
+  $("invite-admin").classList.toggle("hidden", !isAdmin);
   updateInviteRoleHelp();
 }
 function updateInviteRoleHelp() {
   const role = $("invite-role-select").value;
-  $("invite-role-help").textContent = role === "write"
+  $("invite-role-help").textContent = role === "admin"
+    ? "Внимание: человек станет админом именно этого проекта. Сможет приглашать людей по ссылкам, менять роли и убирать участников этого проекта. Чужие проекты и глобальные настройки ему закрыты."
+    : role === "write"
     ? "Гость сможет взаимодействовать: задачи, заметки, стикеры, комментарии, карточки на доске и файлы. Участниками и ссылками управлять не сможет."
     : "Гость сможет только смотреть доску, задачи, заметки и файлы и скачивать файлы. Ничего изменить не сможет.";
 }
@@ -1855,7 +1955,7 @@ function inviteWhen(iso) {
     { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 async function renderInvites() {
-  if (!currentProject || currentProject.my_role !== "admin" || isGuest()) return;
+  if (!currentProject || currentProject.my_role !== "admin") return;
   let invites = [];
   try {
     invites = (await api(`/projects/${currentProject.id}/invites`)).invites;
@@ -1918,10 +2018,14 @@ $("invite-copy-btn").onclick = async () => {
   }
 };
 $("member-add-btn").onclick = async () => {
+  if (!$("member-agent").value) return;
   try {
     await api(`/projects/${currentProject.id}/members`, { method: "POST",
       body: { agent_id: $("member-agent").value, role: $("member-role").value } });
-    refreshProject(false);
+    toast("Агент добавлен в проект");
+    membersSignature = "";
+    await fetchAvailableAgents();
+    await refreshProject(false);
   } catch (e) { toast(e.message); }
 };
 
@@ -1969,16 +2073,85 @@ $("modal-ok").onclick = async () => {
   catch (e) { toast(e.message); }
 };
 function newProject() {
+  if (isGuest()) { toast("Гости не создают проекты, только работают в своём"); return; }
+  const order = { theia: 0, elektronik: 1, "claude-code": 2, codex: 3 };
+  const candidates = agents.filter((a) => a.id !== "danny" && !a.is_guest)
+    .sort((a, b) => (order[a.id] ?? 9) - (order[b.id] ?? 9));
+  const colors = ["#7c6cff", "#0d99ff", "#14ae5c", "#e07b39", "#f24822", "#ffb224"];
   openModal("Новый проект", `
-    <label>Название</label><input id="m-proj-name" placeholder="Например: Общие проекты">
-    <label>Описание</label><textarea id="m-proj-desc" rows="3"></textarea>
-    <label>Цвет</label><input id="m-proj-color" type="color" value="#7c6cff">`,
+    <p class="modal-note">Отдельное пространство со своим канвасом, задачами,
+      заметками, файлами и участниками. Кто не добавлен, проект не видит.</p>
+    <label>Название</label>
+    <input id="m-proj-name" placeholder="Например: Общие проекты" maxlength="120">
+    <label>Описание</label>
+    <textarea id="m-proj-desc" rows="3" placeholder="О чём этот проект, для команды"></textarea>
+    <label>Цвет проекта</label>
+    <div class="swatches">${colors.map((c, i) =>
+      `<button type="button" class="swatch${i === 0 ? " selected" : ""}"
+        data-color="${c}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join("")}
+    </div>
+    <input type="hidden" id="m-color" value="${colors[0]}">
+    <label>Участники-агенты и их роли</label>
+    <div class="participant-list">
+      ${candidates.length ? candidates.map((a) => `
+        <div class="participant-row">
+          <label class="check-row participant-check">
+            <input type="checkbox" data-participant="${esc(a.id)}"
+              ${a.id === "theia" ? "checked" : ""}>
+            <span>${esc(a.name)}</span>
+          </label>
+          <select data-participant-role="${esc(a.id)}" aria-label="Роль ${esc(a.name)}">
+            ${roleOptions("write")}
+          </select>
+        </div>`).join("")
+      : '<p class="muted">Агенты подгрузятся после входа, участников можно добавить позже во вкладке «Участники».</p>'}
+    </div>
+    <p class="modal-note">Ты, Danny, всегда админ и владелец. Роли: только смотреть
+      ничего не меняет, взаимодействовать работает с контентом, админ проекта
+      управляет участниками и ссылками этого проекта.</p>
+    <label class="check-row">
+      <input type="checkbox" id="m-proj-invite">
+      <span>Сразу создать ссылку-приглашение для человека</span>
+    </label>
+    <div id="m-proj-invite-box" class="hidden">
+      <label>Роль человека по ссылке</label>
+      <select id="m-proj-invite-role">${roleOptions("write")}</select>
+      <p class="invite-role-help" id="m-proj-invite-help"></p>
+    </div>`,
     async () => {
+      const name = $("m-proj-name").value.trim();
+      if (!name) throw new Error("Нужно название проекта");
+      const members = [...document.querySelectorAll("[data-participant]:checked")]
+        .map((cb) => ({ agent_id: cb.dataset.participant,
+          role: document.querySelector(
+            `[data-participant-role="${cb.dataset.participant}"]`).value }));
+      const invite = $("m-proj-invite").checked
+        ? { role: $("m-proj-invite-role").value, expires_days: 7,
+            max_uses: 1, label: "" }
+        : null;
       const p = await api("/projects", { method: "POST", body: {
-        name: $("m-proj-name").value, description: $("m-proj-desc").value,
-        color: $("m-proj-color").value } });
-      await refreshAll(); openProject(p.id);
-    });
+        name, description: $("m-proj-desc").value.trim(),
+        color: $("m-color").value, members, invite } });
+      if (p.invite && p.invite.token)
+        pendingInviteLink = location.origin + location.pathname +
+          "?invite=" + p.invite.token;
+      await refreshAll();
+      await openProject(p.id);
+      if (!pendingInviteLink)
+        toast("Проект создан, это его отдельный канвас");
+    }, { okLabel: "Создать проект" });
+  const inviteBox = $("m-proj-invite-box");
+  const inviteHelp = () => {
+    const role = $("m-proj-invite-role").value;
+    $("m-proj-invite-help").textContent = role === "admin"
+      ? "Внимание: человек станет админом этого проекта, сможет приглашать людей и менять роли участников."
+      : ROLE_HELP[role] + ". Ссылка на одного человека, срок 7 дней.";
+  };
+  $("m-proj-invite").onchange = (e) => {
+    inviteBox.classList.toggle("hidden", !e.target.checked); inviteHelp();
+  };
+  $("m-proj-invite-role").onchange = inviteHelp;
+  inviteHelp();
 }
 $("new-project-btn").onclick = newProject;
 $("top-action").onclick = () => {

@@ -703,3 +703,44 @@ body.read-only .board-tools,body.read-only .canvas-empty-actions{display:none}
 .session-note{color:var(--muted);font-size:13.5px;line-height:1.45}
 .side-foot .session-note{padding:8px;font-size:12.5px}
 .session-card .logout-mobile{margin-top:12px}
+
+/* ---------- project spaces, members and roles ---------- */
+.role-admin{background:rgba(255,178,36,.20);color:#ffd27a}
+.members-head{max-width:840px;margin:0 0 8px}
+.members-head h3{margin:0 0 6px;font-size:19px}
+.members-head p{color:var(--muted);line-height:1.55;margin:0 0 14px}
+.role-legend{display:flex;flex-direction:column;gap:9px;background:var(--panel);
+  border:1px solid var(--line);border-radius:18px;padding:15px 16px;margin-bottom:10px}
+.role-legend>div{display:flex;gap:10px;align-items:flex-start;min-width:0;
+  color:var(--muted);line-height:1.45;font-size:14px}
+.role-legend .role-pill{flex:none;margin-left:0;margin-top:1px}
+.member-row{max-width:840px}
+.member-name{font-weight:700;overflow-wrap:anywhere}
+.member-name .role-pill{margin-left:8px}
+.member-controls{display:flex;gap:8px;align-items:center;flex:none;margin-left:auto}
+.member-controls select{width:auto;min-height:48px;max-width:190px}
+.member-controls button{min-height:48px}
+.member-controls button:disabled,.member-controls select:disabled{opacity:.45}
+.member-add-box{max-width:840px;margin-top:22px;background:var(--panel);
+  border:1px solid var(--line);border-radius:20px;padding:18px}
+.member-add-box h4{margin:0 0 13px;font-size:16.5px}
+.member-add-box .board-tools{margin:0}
+.member-add-box select{min-height:50px}
+.member-add-empty{margin:12px 0 0;line-height:1.5}
+.modal-note{color:var(--muted);line-height:1.55;margin:0 0 6px;font-size:14.5px}
+.participant-list{display:flex;flex-direction:column;gap:9px}
+.participant-row{display:flex;gap:10px;align-items:center;background:rgba(255,255,255,.035);
+  border:1px solid var(--line);border-radius:15px;padding:10px 12px;min-width:0}
+.participant-check{flex:1;min-width:0;margin:0!important}
+.participant-row select{width:auto;min-height:48px;max-width:200px;flex:none}
+body.guest .bottom-nav{grid-template-columns:repeat(6,1fr)}
+@media(max-width:760px){
+  .member-row{align-items:flex-start;flex-wrap:wrap}
+  .member-controls{width:100%;margin-left:0;padding-left:52px}
+  .member-controls select{flex:1;max-width:none}
+  .participant-row{padding:9px 11px}
+  .participant-row select{max-width:178px;font-size:14px;padding-left:11px}
+  .role-legend>div{flex-direction:column;gap:5px}
+  body.guest .bnav{font-size:10.5px}
+  .modal-card textarea{min-height:96px}
+}

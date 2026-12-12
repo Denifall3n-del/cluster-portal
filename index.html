@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261212-7">
+<link rel="stylesheet" href="styles.css?v=20261212-8">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -252,6 +252,7 @@
               <select id="invite-role-select">
                 <option value="read">Только смотреть</option>
                 <option value="write" selected>Взаимодействовать</option>
+                <option value="admin">Админ проекта</option>
               </select>
             </label>
             <label>Срок ссылки
@@ -283,15 +284,33 @@
           <h4 class="invite-list-title">Ссылки этого проекта</h4>
           <div id="invite-list"></div>
         </div>
+        <div class="members-head">
+          <h3>Участники проекта</h3>
+          <p>У каждого проекта свой состав и свои роли. Кто не добавлен сюда,
+            этот проект, его доску, файлы и активность не видит.</p>
+          <div class="role-legend">
+            <div><span class="role-pill role-read">Только смотреть</span>
+              <span>видит доску, задачи, заметки и файлы, ничего не меняет</span></div>
+            <div><span class="role-pill role-write">Взаимодействовать</span>
+              <span>работает с контентом: задачи, заметки, стикеры, файлы</span></div>
+            <div><span class="role-pill role-admin">Админ проекта</span>
+              <span>управляет участниками и ссылками именно этого проекта</span></div>
+          </div>
+        </div>
         <div id="member-list"></div>
-        <div class="board-tools" id="member-add">
-          <select id="member-agent"></select>
-          <select id="member-role">
-            <option value="read">read</option>
-            <option value="write" selected>write</option>
-            <option value="admin">admin</option>
-          </select>
-          <button class="primary" id="member-add-btn">Добавить</button>
+        <div class="member-add-box" id="member-add">
+          <h4>Добавить агента в проект</h4>
+          <div class="board-tools">
+            <select id="member-agent" aria-label="Агент"></select>
+            <select id="member-role" aria-label="Роль">
+              <option value="read">Только смотреть</option>
+              <option value="write" selected>Взаимодействовать</option>
+              <option value="admin">Админ проекта</option>
+            </select>
+            <button class="primary" id="member-add-btn">Добавить</button>
+          </div>
+          <p class="muted member-add-empty hidden" id="member-add-empty">
+            Все агенты уже в этом проекте. Людей добавляй ссылкой-приглашением выше.</p>
         </div>
         <div class="session-card session-card-members">
           <div class="session-note" id="session-note-members"></div>
@@ -360,7 +379,7 @@
 </div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=20261212-7"></script>
-<script src="app.js?v=20261212-7"></script>
+<script src="config.js?v=20261212-8"></script>
+<script src="app.js?v=20261212-8"></script>
 </body>
 </html>
