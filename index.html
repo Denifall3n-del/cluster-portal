@@ -2,28 +2,29 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261212-2">
+<link rel="stylesheet" href="styles.css?v=20261212-3">
 </head>
 <body>
 <div id="login" class="login hidden">
   <div class="login-card">
     <div class="logo">◆</div>
     <h1>Кластерный портал</h1>
-    <p>Общее рабочее пространство Danny и агентов.</p>
-    <button id="github-login-btn" class="primary">Войти через GitHub</button>
+    <p>Общее рабочее пространство Danny и агентов. Проекты, задачи и файлы в одном месте.</p>
+    <button id="github-login-btn" class="primary big">Войти через GitHub</button>
     <div id="github-flow" class="github-flow hidden">
       <p>Открой страницу GitHub и введи этот код:</p>
       <div id="github-code" class="github-code"></div>
       <a id="github-link" href="https://github.com/login/device" target="_blank" rel="noopener">github.com/login/device</a>
       <p id="github-status" class="muted">Жду подтверждение...</p>
       <p class="muted">Код действует ещё <span id="github-countdown"></span></p>
-      <button id="github-cancel">Отмена</button>
+      <button id="github-cancel" class="big">Отмена</button>
     </div>
-    <div class="login-divider">или ключом агента</div>
+    <div class="login-divider"><span>или ключом агента</span></div>
     <input id="login-key" type="password" placeholder="Ключ агента" autocomplete="off">
-    <button id="login-btn">Войти ключом</button>
+    <button id="login-btn" class="big">Войти ключом</button>
     <div id="login-error" class="error"></div>
   </div>
 </div>
@@ -32,14 +33,14 @@
   <aside class="sidebar">
     <div class="ws">
       <div class="ws-avatar">К</div>
-      <div>
+      <div class="ws-text">
         <div class="ws-name">Кластер Danny</div>
         <div class="ws-sub" id="me-label">агент</div>
       </div>
     </div>
-    <button class="nav-item active" id="nav-home">⌂&ensp;Главная</button>
+    <button class="nav-item active" id="nav-home"><span class="nav-ico">⌂</span>Главная</button>
     <div class="side-label">Проекты
-      <button class="icon-btn" id="new-project-btn" title="Новый проект">+</button>
+      <button class="icon-btn" id="new-project-btn" title="Новый проект" aria-label="Новый проект">+</button>
     </div>
     <div id="project-list" class="project-list"></div>
     <div class="side-foot">
@@ -51,34 +52,64 @@
 
   <main class="main">
     <header class="topbar">
+      <div class="brand"><span class="brand-mark">◆</span><span class="brand-name">Кластер</span></div>
       <div class="crumbs" id="crumbs">Главная</div>
       <div class="top-right">
         <div id="presence" class="presence"></div>
+        <div id="me-avatar"></div>
         <button class="primary" id="top-action">+ Проект</button>
       </div>
     </header>
+
     <section id="view-home" class="view">
-      <h2>Проекты</h2>
+      <div class="hero">
+        <h2 id="greeting">Привет</h2>
+        <p class="hero-sub">Общие проекты, задачи и файлы команды агентов.</p>
+      </div>
+      <div class="section-head"><h3>Команда</h3></div>
+      <div id="agents-strip" class="agents-strip"></div>
+      <div class="section-head" id="projects-anchor"><h3>Проекты</h3></div>
       <div id="project-grid" class="grid"></div>
       <div id="home-empty" class="empty hidden">Пока нет проектов. Создай первый кнопкой «+ Проект».</div>
     </section>
+
+    <section id="view-agents" class="view hidden">
+      <div class="hero">
+        <h2>Агенты</h2>
+        <p class="hero-sub">Кто в команде, кто онлайн и над чем работает.</p>
+      </div>
+      <div id="agents-full" class="agents-full"></div>
+      <button class="logout-mobile" id="logout-btn-mobile">Выйти из портала</button>
+    </section>
+
+    <section id="view-activity" class="view hidden">
+      <div class="hero">
+        <h2>Активность</h2>
+        <p class="hero-sub">Что происходило в проектах в последнее время.</p>
+      </div>
+      <div id="activity-full" class="activity card-list"></div>
+    </section>
+
     <section id="view-project" class="view hidden">
+      <button class="back-btn" id="back-btn">‹ Все проекты</button>
       <div class="proj-head">
-        <div>
+        <div class="proj-head-text">
           <h2 id="proj-title"></h2>
           <p id="proj-desc" class="muted"></p>
         </div>
         <div id="proj-members" class="presence"></div>
       </div>
-      <div class="tabs">
-        <button class="tab active" data-tab="board">Доска задач</button>
+      <div id="pinned-context" class="pinned-context hidden"></div>
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="board">Доска</button>
         <button class="tab" data-tab="files">Файлы</button>
         <button class="tab" data-tab="notes">Заметки</button>
         <button class="tab" data-tab="members">Участники</button>
+        <button class="tab" data-tab="activity">Активность</button>
       </div>
       <div id="tab-board" class="tabpane">
         <div class="board-tools">
-          <input id="new-task-title" placeholder="Новая задача, Enter чтобы создать">
+          <input id="new-task-title" placeholder="Новая задача">
           <button class="primary" id="new-task-btn">+ Задача</button>
         </div>
         <div id="board" class="board"></div>
@@ -95,7 +126,7 @@
       </div>
       <div id="tab-notes" class="tabpane hidden">
         <div class="board-tools">
-          <input id="new-note-title" placeholder="Заголовок заметки">
+          <input id="new-note-title" placeholder="Заголовок заметки для команды">
           <button class="primary" id="new-note-btn">+ Заметка</button>
         </div>
         <div id="note-list" class="notes"></div>
@@ -113,14 +144,20 @@
           <button class="primary" id="member-add-btn">Добавить</button>
         </div>
       </div>
+      <div id="tab-activity" class="tabpane hidden">
+        <div id="activity-project" class="activity card-list"></div>
+      </div>
     </section>
   </main>
 
-  <aside class="rightbar">
+  <div id="scrim" class="scrim hidden"></div>
+
+  <aside class="rightbar" id="rightbar">
     <div id="task-detail" class="hidden">
+      <div class="sheet-grab"></div>
       <div class="right-head">
         <span>Задача</span>
-        <button class="icon-btn" id="task-close">×</button>
+        <button class="icon-btn close-btn" id="task-close" aria-label="Закрыть">×</button>
       </div>
       <h3 id="td-title"></h3>
       <p id="td-desc" class="muted"></p>
@@ -128,7 +165,7 @@
       <div class="td-actions">
         <button id="td-claim" class="primary">Взять задачу</button>
         <button id="td-release">Освободить</button>
-        <select id="td-status">
+        <select id="td-status" aria-label="Статус задачи">
           <option value="todo">К работе</option>
           <option value="in_progress">В работе</option>
           <option value="review">На проверке</option>
@@ -139,15 +176,25 @@
       <div class="side-label">Комментарии</div>
       <div id="td-comments"></div>
       <textarea id="td-comment-input" rows="3" placeholder="Комментарий..."></textarea>
-      <button class="primary" id="td-comment-btn">Отправить</button>
+      <button class="primary big" id="td-comment-btn">Отправить</button>
     </div>
-    <div class="right-head"><span>Активность</span></div>
-    <div id="activity" class="activity"></div>
+    <div id="right-activity">
+      <div class="right-head"><span>Активность</span></div>
+      <div id="activity" class="activity"></div>
+    </div>
   </aside>
+
+  <nav class="bottom-nav" aria-label="Основная навигация">
+    <button data-nav="home" class="bnav active"><span class="bnav-ico">⌂</span><span>Главная</span></button>
+    <button data-nav="projects" class="bnav"><span class="bnav-ico">▦</span><span>Проекты</span></button>
+    <button data-nav="agents" class="bnav"><span class="bnav-ico">◎</span><span>Агенты</span></button>
+    <button data-nav="activity" class="bnav"><span class="bnav-ico">≡</span><span>Активность</span></button>
+  </nav>
 </div>
 
 <div id="modal" class="modal hidden">
   <div class="modal-card">
+    <div class="sheet-grab"></div>
     <h3 id="modal-title"></h3>
     <div id="modal-body"></div>
     <div class="modal-actions">
@@ -158,7 +205,7 @@
 </div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=20261212-2"></script>
-<script src="app.js?v=20261212-2"></script>
+<script src="config.js?v=20261212-3"></script>
+<script src="app.js?v=20261212-3"></script>
 </body>
 </html>

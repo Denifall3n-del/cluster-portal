@@ -7,10 +7,13 @@ const COLORS = { danny: "#0d99ff", theia: "#7c6cff", elektronik: "#14ae5c",
   "claude-code": "#e07b39", codex: "#f24822" };
 const STATUSES = [["todo", "К работе"], ["in_progress", "В работе"],
   ["review", "На проверке"], ["blocked", "Заблокирована"], ["done", "Готово"]];
+const NOTE_KINDS = { context: "Контекст", instruction: "Инструкция",
+  decision: "Решение", handoff: "Handoff", note: "Заметка" };
 
 let key = sessionStorage.getItem("portal_key") || "";
 let me = null, agents = [], projects = [], currentProject = null;
-let tasks = [], selectedTask = null, pollTimer = null;
+let tasks = [], notes = [], selectedTask = null, pollTimer = null;
+let screen = "home";
 
 async function api(path, opts = {}) {
   const r = await fetch(API + path, {
@@ -58,6 +61,8 @@ async function boot() {
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   $("me-label").textContent = me.name + (me.is_admin ? ", admin" : "");
+  $("me-avatar").innerHTML = avatar({ id: me.id, name: me.name, online: true });
+  $("greeting").textContent = "Привет, " + me.name;
   await refreshAll();
   clearInterval(pollTimer);
   pollTimer = setInterval(refreshAll, 5000);
@@ -73,10 +78,13 @@ $("login-btn").onclick = () => {
   boot();
 };
 $("login-key").addEventListener("keydown", (e) => { if (e.key === "Enter") $("login-btn").click(); });
-$("logout-btn").onclick = async () => {
+async function doLogout() {
   try { await api("/auth/logout", { method: "POST" }); } catch (e) {}
-  key = ""; sessionStorage.removeItem("portal_key"); clearInterval(pollTimer); showLogin();
-};
+  key = ""; sessionStorage.removeItem("portal_key"); clearInterval(pollTimer);
+  closeSheet(); showLogin();
+}
+$("logout-btn").onclick = doLogout;
+$("logout-btn-mobile").onclick = doLogout;
 
 let ghTimer = null, ghCountdown = null;
 function ghStop() {
@@ -154,14 +162,76 @@ async function refreshAll() {
   try {
     const [ag, pr] = await Promise.all([api("/agents"), api("/projects")]);
     agents = ag.agents; projects = pr.projects;
-    renderSidebar(); renderPresence();
+    renderSidebar(); renderPresence(); renderAgents();
     if (currentProject) await refreshProject(false);
+    else if (screen === "agents") { showScreen("agents"); renderActivity(); }
+    else if (screen === "activity") { showScreen("activity"); renderActivity(); }
     else { renderHome(); renderActivity(); }
   } catch (e) { /* polling is best-effort */ }
 }
 function renderPresence() {
   $("presence").innerHTML = agents.map((a) => avatar(a)).join("");
 }
+function agentStatus(a) {
+  return a.current_task ? a.current_task.title
+    : a.online ? "онлайн"
+    : a.last_seen_at ? "был " + when(a.last_seen_at) : "ещё не заходил";
+}
+function renderAgents() {
+  $("agents-strip").innerHTML = agents.map((a) => `
+    <div class="agent-chip">${avatar(a, 38)}
+      <div><div class="chip-name">${esc(a.name)}</div>
+      <div class="chip-status">${esc(agentStatus(a))}</div></div>
+    </div>`).join("");
+  $("agents-full").innerHTML = agents.map((a) => `
+    <div class="agent-card">${avatar(a, 46)}
+      <div class="agent-main"><div class="agent-name">${esc(a.name)}</div>
+      <div class="agent-status">${a.current_task
+        ? "Работает: " + esc(a.current_task.title) : esc(agentStatus(a))}</div></div>
+      <span class="online-dot ${a.online ? "yes" : ""}"></span>
+    </div>`).join("");
+}
+function showScreen(name) {
+  screen = name;
+  ["home", "agents", "activity", "project"].forEach((n) =>
+    $("view-" + n).classList.toggle("hidden", n !== name));
+  document.querySelectorAll("[data-nav]").forEach((b) =>
+    b.classList.toggle("active",
+      b.dataset.nav === name || (name === "project" && b.dataset.nav === "projects")));
+  $("nav-home").classList.toggle("active", name === "home");
+}
+function goHome(scrollToProjects) {
+  currentProject = null; selectedTask = null; closeSheet();
+  $("task-detail").classList.add("hidden");
+  showScreen("home");
+  refreshAll().then(() => {
+    if (scrollToProjects)
+      $("projects-anchor").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+document.querySelectorAll("[data-nav]").forEach((b) => b.onclick = () => {
+  const target = b.dataset.nav;
+  if (target === "home") goHome(false);
+  else if (target === "projects") {
+    if (currentProject) { showScreen("project"); }
+    else goHome(true);
+  } else {
+    currentProject = null; selectedTask = null; closeSheet();
+    $("task-detail").classList.add("hidden");
+    showScreen(target);
+    $("crumbs").textContent = target === "agents" ? "Агенты" : "Активность";
+    $("top-action").textContent = "+ Проект";
+    refreshAll();
+  }
+});
+$("back-btn").onclick = () => goHome(false);
+function closeSheet() {
+  document.body.classList.remove("sheet-open");
+  $("scrim").classList.add("hidden");
+}
+$("scrim").onclick = () => { selectedTask = null;
+  $("task-detail").classList.add("hidden"); closeSheet(); };
+
 function renderSidebar() {
   $("project-list").innerHTML = projects.map((p) => `
     <button class="proj-link ${currentProject && currentProject.id === p.id ? "active" : ""}"
@@ -173,17 +243,13 @@ function renderSidebar() {
   $("agent-list").innerHTML = agents.map((a) => `
     <div class="agent-row">${avatar(a, 24)}
       <div><div class="who">${esc(a.name)}</div>
-      <div class="doing">${a.current_task ? esc(a.current_task.title)
-        : a.online ? "онлайн" : a.last_seen_at ? "был " + when(a.last_seen_at)
-        : "ещё не заходил"}</div></div>
+      <div class="doing">${esc(agentStatus(a))}</div></div>
     </div>`).join("");
 }
 function renderHome() {
   $("crumbs").textContent = "Главная";
   $("top-action").textContent = "+ Проект";
-  $("view-home").classList.remove("hidden");
-  $("view-project").classList.add("hidden");
-  $("nav-home").classList.add("active");
+  showScreen("home");
   $("home-empty").classList.toggle("hidden", projects.length > 0);
   $("project-grid").innerHTML = projects.map((p) => `
     <button class="card" data-open="${p.id}">
@@ -192,19 +258,18 @@ function renderHome() {
       <div class="body">
         <div class="name">${esc(p.name)}</div>
         <div class="desc">${esc(p.description || "")}</div>
-        <div class="meta-row"><span>задач открыто: ${p.open_tasks}</span>
-        <span>файлов: ${p.files_count}</span><span>участников: ${p.members_count}</span></div>
+        <div class="meta-row"><span>задач открыто <b>${p.open_tasks}</b></span>
+        <span>файлов <b>${p.files_count}</b></span><span>участников <b>${p.members_count}</b></span></div>
       </div>
     </button>`).join("");
   document.querySelectorAll("[data-open]").forEach((b) =>
     b.onclick = () => openProject(b.dataset.open));
 }
-$("nav-home").onclick = () => { currentProject = null; selectedTask = null;
-  $("task-detail").classList.add("hidden"); refreshAll(); };
+$("nav-home").onclick = () => goHome(false);
 
 async function openProject(id) {
   currentProject = await api("/projects/" + id);
-  selectedTask = null;
+  selectedTask = null; closeSheet();
   $("task-detail").classList.add("hidden");
   await refreshProject(true);
   renderSidebar();
@@ -217,15 +282,13 @@ async function refreshProject(full) {
   currentProject = proj; tasks = tk.tasks;
   $("crumbs").textContent = proj.name;
   $("top-action").textContent = "+ Задача";
-  $("view-home").classList.add("hidden");
-  $("view-project").classList.remove("hidden");
-  $("nav-home").classList.remove("active");
+  showScreen("project");
   $("proj-title").textContent = proj.name;
   $("proj-desc").textContent = proj.description || "";
   $("proj-members").innerHTML = proj.members.map((m) => avatar(m)).join("");
   renderBoard(); renderMembers();
   if (full || !$("tab-files").classList.contains("hidden")) renderFiles();
-  if (full || !$("tab-notes").classList.contains("hidden")) renderNotes();
+  renderNotes();
   renderActivity();
   if (selectedTask) {
     const fresh = tasks.find((t) => t.id === selectedTask.id);
@@ -237,10 +300,12 @@ function renderBoard() {
     const col = tasks.filter((t) => t.status === status);
     return `<div class="col" data-status="${status}">
       <h4>${label} <b>${col.length}</b></h4>
+      ${col.length ? "" : '<div class="col-empty">Пока пусто</div>'}
       ${col.map((t) => `
         <div class="task" draggable="true" data-task="${t.id}">
           <div class="t">${esc(t.title)}</div>
-          <div class="m"><span class="pri p${t.priority}">P${t.priority}</span>
+          <div class="m"><span class="status-pill">${label}</span>
+          <span class="pri p${t.priority}">P${t.priority}</span>
           ${t.claim_active ? `<span class="claimed">⚒ ${esc(agentName(t.claimed_by))}</span>` : ""}
           ${t.assignee_id ? `<span>${esc(agentName(t.assignee_id))}</span>` : ""}
           </div>
@@ -265,15 +330,18 @@ function renderBoard() {
 document.querySelectorAll(".tab").forEach((tab) => tab.onclick = () => {
   document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
   tab.classList.add("active");
-  ["board", "files", "notes", "members"].forEach((name) =>
+  ["board", "files", "notes", "members", "activity"].forEach((name) =>
     $("tab-" + name).classList.toggle("hidden", name !== tab.dataset.tab));
   if (tab.dataset.tab === "files") renderFiles();
   if (tab.dataset.tab === "notes") renderNotes();
+  if (tab.dataset.tab === "activity") renderActivity();
 });
 
 async function showTask(t, fetchComments) {
   selectedTask = t;
   $("task-detail").classList.remove("hidden");
+  document.body.classList.add("sheet-open");
+  $("scrim").classList.remove("hidden");
   $("td-title").textContent = t.title;
   $("td-desc").textContent = t.description || "";
   $("td-status").value = t.status;
@@ -296,7 +364,7 @@ async function showTask(t, fetchComments) {
   }
 }
 $("task-close").onclick = () => { selectedTask = null;
-  $("task-detail").classList.add("hidden"); };
+  $("task-detail").classList.add("hidden"); closeSheet(); };
 $("td-claim").onclick = async () => {
   try {
     const path = selectedTask.claimed_by === me.id && selectedTask.claim_active
@@ -375,32 +443,111 @@ $("file-input").onchange = async () => {
   $("file-input").value = "";
 };
 
+function noteCard(n, compact) {
+  return `<article class="note ${n.pinned ? "is-pinned" : ""}">
+    <div class="note-top">
+      <span class="kind-pill kind-${esc(n.kind || "note")}">${esc(NOTE_KINDS[n.kind] || "Заметка")}</span>
+      ${n.pinned ? '<span class="pin-badge">📌 закреплено</span>' : ""}
+    </div>
+    <h4>${esc(n.title)}</h4>
+    ${n.body ? `<pre>${esc(n.body)}</pre>` : ""}
+    <div class="m">${esc(n.author_name)}, ${when(n.updated_at)}</div>
+    ${compact ? "" : `<div class="note-actions">
+      <button data-note-edit="${n.id}">Редактировать</button>
+      <button data-note-pin="${n.id}">${n.pinned ? "Открепить" : "Закрепить"}</button>
+      <button data-note-delete="${n.id}" class="danger-ghost">Удалить</button>
+    </div>`}
+  </article>`;
+}
+function renderPinnedContext() {
+  const pinned = notes.filter((n) => n.pinned);
+  const box = $("pinned-context");
+  box.classList.toggle("hidden", pinned.length === 0);
+  box.innerHTML = pinned.length ? `
+    <div class="pinned-head"><span class="pinned-ico">📌</span>
+      <div><div class="pinned-title">Контекст для агентов</div>
+      <div class="pinned-sub">Читать перед работой в этом проекте</div></div>
+    </div>
+    ${pinned.map((n) => noteCard(n, true)).join("")}` : "";
+}
 async function renderNotes() {
   if (!currentProject) return;
-  const r = await api(`/projects/${currentProject.id}/notes`);
-  $("notes-empty").classList.toggle("hidden", r.notes.length > 0);
-  $("note-list").innerHTML = r.notes.map((n) => `
-    <div class="note"><h4>${esc(n.title)}</h4><pre>${esc(n.body)}</pre>
-    <div class="m">${esc(n.author_name)}, ${when(n.updated_at)}</div></div>`).join("");
-}
-$("new-note-btn").onclick = async () => {
-  const title = $("new-note-title").value.trim();
-  if (!title || !currentProject) return;
-  openModal("Новая заметка", `
-    <label>Заголовок</label><input id="m-note-title" value="${esc(title)}">
-    <label>Текст</label><textarea id="m-note-body" rows="7"></textarea>`,
-    async () => {
-      await api(`/projects/${currentProject.id}/notes`, { method: "POST",
-        body: { title: $("m-note-title").value, body: $("m-note-body").value } });
-      $("new-note-title").value = ""; renderNotes(); renderActivity();
+  try {
+    const r = await api(`/projects/${currentProject.id}/notes`);
+    notes = r.notes;
+  } catch (e) { return; }
+  renderPinnedContext();
+  $("notes-empty").classList.toggle("hidden", notes.length > 0);
+  $("note-list").innerHTML = notes.map((n) => noteCard(n, false)).join("");
+  document.querySelectorAll("[data-note-edit]").forEach((b) =>
+    b.onclick = () => editNote(notes.find((n) => n.id === b.dataset.noteEdit)));
+  document.querySelectorAll("[data-note-pin]").forEach((b) =>
+    b.onclick = async () => {
+      const n = notes.find((x) => x.id === b.dataset.notePin);
+      try {
+        await api("/notes/" + n.id, { method: "PATCH", body: { pinned: !n.pinned } });
+        renderNotes(); renderActivity();
+      } catch (e) { toast(e.message); }
     });
+  document.querySelectorAll("[data-note-delete]").forEach((b) =>
+    b.onclick = async () => {
+      if (!confirm("Удалить заметку?")) return;
+      try {
+        await api("/notes/" + b.dataset.noteDelete, { method: "DELETE" });
+        renderNotes(); renderActivity();
+      } catch (e) { toast(e.message); }
+    });
+}
+function noteForm(note) {
+  const kind = note ? (note.kind || "note") : "note";
+  return `
+    <label>Заголовок</label>
+    <input id="m-note-title" value="${esc(note ? note.title : $("new-note-title").value.trim())}"
+      placeholder="Например: контекст проекта">
+    <label>Тип заметки</label>
+    <select id="m-note-kind">
+      ${Object.entries(NOTE_KINDS).map(([v, label]) =>
+        `<option value="${v}" ${v === kind ? "selected" : ""}>${label}</option>`).join("")}
+    </select>
+    <label>Текст, его прочитают все агенты проекта</label>
+    <textarea id="m-note-body" rows="8"
+      placeholder="Контекст, решения, договорённости, handoff...">${esc(note ? note.body : "")}</textarea>
+    <label class="check-row">
+      <input type="checkbox" id="m-note-pinned" ${note && note.pinned ? "checked" : ""}>
+      <span>Закрепить наверху проекта как контекст для агентов</span>
+    </label>`;
+}
+function noteFormValues() {
+  return { title: $("m-note-title").value.trim(), body: $("m-note-body").value,
+    kind: $("m-note-kind").value, pinned: $("m-note-pinned").checked };
+}
+$("new-note-btn").onclick = () => {
+  if (!currentProject) return;
+  openModal("Новая заметка", noteForm(null), async () => {
+    const v = noteFormValues();
+    if (!v.title) throw new Error("Нужен заголовок");
+    await api(`/projects/${currentProject.id}/notes`, { method: "POST", body: v });
+    $("new-note-title").value = "";
+    toast("Заметка сохранена, агенты её увидят");
+    renderNotes(); renderActivity();
+  });
 };
+function editNote(note) {
+  if (!note) return;
+  openModal("Редактировать заметку", noteForm(note), async () => {
+    const v = noteFormValues();
+    if (!v.title) throw new Error("Нужен заголовок");
+    await api("/notes/" + note.id, { method: "PATCH", body: v });
+    toast("Заметка обновлена");
+    renderNotes(); renderActivity();
+  });
+}
 
 function renderMembers() {
   if (!currentProject) return;
   $("member-list").innerHTML = currentProject.members.map((m) => `
     <div class="member-row">${avatar(m)}
-      <div><div>${esc(m.name)}</div>
+      <div class="member-text"><div>${esc(m.name)}</div>
       <div class="muted">${m.online ? "онлайн" : "офлайн"}${
         m.current_task ? ", работает: " + esc(m.current_task.title) : ""}</div></div>
       <span class="muted">${esc(m.role)}</span>
@@ -424,13 +571,16 @@ async function renderActivity() {
     const path = currentProject
       ? `/projects/${currentProject.id}/activity?limit=60` : "/activity?limit=60";
     const r = await api(path);
-    $("activity").innerHTML = r.activity.map((a) => `
+    const html = r.activity.map((a) => `
       <div class="act">${avatar({ id: a.agent_id, name: a.agent_name || a.agent_id,
           online: false }, 24)}
         <div><div class="msg">${esc(a.message)}${
           a.project_name && !currentProject ? ` <span class="muted">(${esc(a.project_name)})</span>` : ""}
           </div><div class="when">${when(a.created_at)}</div></div>
       </div>`).join("") || '<p class="muted">Пока пусто.</p>';
+    $("activity").innerHTML = html;
+    $("activity-full").innerHTML = html;
+    $("activity-project").innerHTML = html;
   } catch (e) { /* best effort */ }
 }
 
@@ -462,7 +612,11 @@ function newProject() {
 }
 $("new-project-btn").onclick = newProject;
 $("top-action").onclick = () => {
-  if (currentProject) $("new-task-title").focus(); else newProject();
+  if (currentProject) {
+    document.querySelector('[data-tab="board"]').click();
+    $("new-task-title").scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => $("new-task-title").focus(), 250);
+  } else newProject();
 };
 
 boot();
