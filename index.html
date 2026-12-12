@@ -11,9 +11,19 @@
   <div class="login-card">
     <div class="logo">◆</div>
     <h1>Кластерный портал</h1>
-    <p>Общее рабочее пространство Danny и агентов.<br>Войди ключом своего агента.</p>
+    <p>Общее рабочее пространство Danny и агентов.</p>
+    <button id="github-login-btn" class="primary">Войти через GitHub</button>
+    <div id="github-flow" class="github-flow hidden">
+      <p>Открой страницу GitHub и введи этот код:</p>
+      <div id="github-code" class="github-code"></div>
+      <a id="github-link" href="https://github.com/login/device" target="_blank" rel="noopener">github.com/login/device</a>
+      <p id="github-status" class="muted">Жду подтверждение...</p>
+      <p class="muted">Код действует ещё <span id="github-countdown"></span></p>
+      <button id="github-cancel">Отмена</button>
+    </div>
+    <div class="login-divider">или ключом агента</div>
     <input id="login-key" type="password" placeholder="Ключ агента" autocomplete="off">
-    <button id="login-btn" class="primary">Войти</button>
+    <button id="login-btn">Войти ключом</button>
     <div id="login-error" class="error"></div>
   </div>
 </div>

@@ -73,9 +73,82 @@ $("login-btn").onclick = () => {
   boot();
 };
 $("login-key").addEventListener("keydown", (e) => { if (e.key === "Enter") $("login-btn").click(); });
-$("logout-btn").onclick = () => {
+$("logout-btn").onclick = async () => {
+  try { await api("/auth/logout", { method: "POST" }); } catch (e) {}
   key = ""; sessionStorage.removeItem("portal_key"); clearInterval(pollTimer); showLogin();
 };
+
+let ghTimer = null, ghCountdown = null;
+function ghStop() {
+  clearTimeout(ghTimer); clearInterval(ghCountdown);
+  ghTimer = null; ghCountdown = null;
+  $("github-flow").classList.add("hidden");
+  $("github-login-btn").disabled = false;
+}
+const GH_ERRORS = {
+  github_login_not_configured: "Вход через GitHub ещё не настроен на сервере.",
+  github_expired: "Код истёк. Нажми «Войти через GitHub» ещё раз.",
+  github_access_denied: "Вход отклонён на стороне GitHub.",
+  github_wrong_account: "Этот GitHub-аккаунт не имеет доступа к порталу. Нужен аккаунт Danny.",
+  github_unavailable: "GitHub временно недоступен, попробуй чуть позже.",
+  "login flow not found": "Сессия входа потерялась. Начни ещё раз.",
+};
+async function ghPoll(pollId) {
+  let r;
+  try {
+    const resp = await fetch(API + "/auth/github/poll", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ poll_id: pollId }),
+    });
+    r = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(r.error || resp.status);
+  } catch (e) {
+    ghStop();
+    showLogin(GH_ERRORS[e.message] || ("Не получилось войти: " + e.message));
+    return;
+  }
+  if (r.status === "ok" && r.session_token) {
+    ghStop();
+    key = r.session_token;
+    sessionStorage.setItem("portal_key", key);
+    boot();
+    return;
+  }
+  const wait = Math.max(1, r.retry_after || r.interval || 5);
+  ghTimer = setTimeout(() => ghPoll(pollId), wait * 1000);
+}
+$("github-login-btn").onclick = async () => {
+  $("login-error").textContent = "";
+  $("github-login-btn").disabled = true;
+  let r;
+  try {
+    const resp = await fetch(API + "/auth/github/start", { method: "POST" });
+    r = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(r.error || resp.status);
+  } catch (e) {
+    $("github-login-btn").disabled = false;
+    showLogin(GH_ERRORS[e.message] || ("Не получилось начать вход: " + e.message));
+    return;
+  }
+  $("github-code").textContent = r.user_code;
+  const link = $("github-link");
+  link.href = r.verification_uri || "https://github.com/login/device";
+  link.textContent = (r.verification_uri || "https://github.com/login/device")
+    .replace("https://", "");
+  $("github-status").textContent = "Жду подтверждение на GitHub...";
+  $("github-flow").classList.remove("hidden");
+  let left = r.expires_in || 900;
+  const tick = () => {
+    $("github-countdown").textContent =
+      Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+    if (left <= 0) { ghStop(); showLogin(GH_ERRORS.github_expired); return; }
+    left -= 1;
+  };
+  tick();
+  ghCountdown = setInterval(tick, 1000);
+  ghTimer = setTimeout(() => ghPoll(r.poll_id), Math.max(1, r.interval || 5) * 1000);
+};
+$("github-cancel").onclick = () => { ghStop(); showLogin(); };
 
 async function refreshAll() {
   try {

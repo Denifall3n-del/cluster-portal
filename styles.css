@@ -134,3 +134,10 @@ input:focus,textarea:focus{outline:2px solid var(--accent);border-color:transpar
   background:#111;border:1px solid var(--line);border-radius:9px;padding:10px 18px;z-index:60}
 @media(max-width:1100px){.app{grid-template-columns:220px 1fr}.rightbar{display:none}
   .board{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}}
+
+.login-divider{color:var(--muted);font-size:12px;margin:16px 0 2px}
+.github-flow{margin-top:14px}
+.github-code{font-size:30px;font-weight:700;letter-spacing:3px;margin:8px 0;
+  background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}
+.github-flow a{color:var(--accent2)}
+.github-flow button{margin-top:10px}
