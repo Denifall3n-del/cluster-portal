@@ -15,6 +15,51 @@ let me = null, agents = [], projects = [], currentProject = null;
 let tasks = [], notes = [], selectedTask = null, pollTimer = null;
 let screen = "home";
 
+/* ---------- board canvas state ---------- */
+const STATUS_COLORS = { todo: "#8d84a8", in_progress: "#ffb224",
+  review: "#2f9bff", blocked: "#f2604c", done: "#2fbf71" };
+const KIND_COLORS = { context: "#c9c2ff", instruction: "#a8d4ff",
+  decision: "#9fe8c0", handoff: "#ffd27a", note: "#f6d98a" };
+const STICKER_COLORS = ["#f6d98a", "#f2b8c6", "#a8d4ff", "#9fe8c0",
+  "#c9c2ff", "#ffc79a", "#f4f1fa", "#7c6cff"];
+const CARD_SIZES = { task: [248, 178], note: [248, 234], file: [208, 214],
+  folder: [460, 340], text: [228, 178] };
+const TYPE_LABELS = { task: "Задача", note: "Заметка", file: "Файл",
+  folder: "Папка", text: "Текст" };
+let boardItems = [], boardViewMode = "canvas";
+let view = { x: 0, y: 0, k: 1 }, needFit = true;
+let knownBoardIds = null, highlightUntil = new Map();
+let draggingItemId = null, selectedBoardItemId = null;
+let pinnedOpen = false;
+const boardItemById = (id) => boardItems.find((i) => String(i.id) === String(id));
+const onBoard = (type, refId) => boardItems.find((i) =>
+  i.type === type && String(i.ref_id) === String(refId));
+const safeColor = (c, fallback) =>
+  /^#[0-9a-f]{6}$/i.test(c || "") ? c : (fallback || null);
+function fmtSize(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+  return (n / 1024 / 1024 / 1024).toFixed(2) + " GB";
+}
+function miniAvatar(id, name) {
+  const label = name || agentName(id) || "?";
+  let color = COLORS[id];
+  if (!color) {
+    let h = 0; const s = String(id || label);
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    color = `hsl(${h} 55% 45%)`;
+  }
+  return `<span class="mini-avatar" style="background:${color}" title="${esc(label)}">${
+    esc(label.slice(0, 1).toUpperCase())}</span>`;
+}
+function authorChip(item, dark) {
+  const name = item.created_by_name || agentName(item.created_by);
+  return `<span class="author-chip${dark ? " on-sticker" : ""}">${
+    miniAvatar(item.created_by, name)}<span class="author-name">${esc(name)}</span></span>`;
+}
+
 async function api(path, opts = {}) {
   const r = await fetch(API + path, {
     method: opts.method || "GET",
@@ -229,7 +274,7 @@ function closeSheet() {
   document.body.classList.remove("sheet-open");
   $("scrim").classList.add("hidden");
 }
-$("scrim").onclick = () => { selectedTask = null;
+$("scrim").onclick = () => { selectedTask = null; selectedBoardItemId = null;
   $("task-detail").classList.add("hidden"); closeSheet(); };
 
 function renderSidebar() {
@@ -269,10 +314,36 @@ $("nav-home").onclick = () => goHome(false);
 
 async function openProject(id) {
   currentProject = await api("/projects/" + id);
-  selectedTask = null; closeSheet();
+  selectedTask = null; selectedBoardItemId = null; closeSheet();
   $("task-detail").classList.add("hidden");
+  /* project always opens on the canvas board */
+  boardItems = []; knownBoardIds = null; highlightUntil.clear();
+  view = { x: 0, y: 0, k: 1 }; needFit = true; pinnedOpen = false;
+  setBoardMode("canvas");
+  document.querySelectorAll(".tab").forEach((t) =>
+    t.classList.toggle("active", t.dataset.tab === "board"));
+  ["board", "files", "notes", "members", "activity"].forEach((name) =>
+    $("tab-" + name).classList.toggle("hidden", name !== "board"));
+  updateProjectLayout();
   await refreshProject(true);
   renderSidebar();
+}
+async function fetchBoard() {
+  if (!currentProject) return;
+  const r = await api(`/projects/${currentProject.id}/board`);
+  const items = r.items || [];
+  if (knownBoardIds) {
+    const until = Date.now() + 7000;
+    items.forEach((i) => {
+      if (!knownBoardIds.has(String(i.id))) highlightUntil.set(String(i.id), until);
+    });
+  }
+  knownBoardIds = new Set(items.map((i) => String(i.id)));
+  boardItems = items;
+}
+async function refreshBoardOnly() {
+  try { await fetchBoard(); } catch (e) { toast(e.message); return; }
+  renderCanvas(); renderBoard();
 }
 async function refreshProject(full) {
   if (!currentProject) return;
@@ -280,13 +351,25 @@ async function refreshProject(full) {
   const [proj, tk] = await Promise.all([
     api("/projects/" + pid), api(`/projects/${pid}/tasks`)]);
   currentProject = proj; tasks = tk.tasks;
+  /* board is best-effort so the rest of the project still works
+     if the board endpoint is briefly unavailable */
+  let boardOk = true;
+  if (canvasBusy()) boardOk = false; /* never swap items mid-drag/pinch */
+  else try { await fetchBoard(); } catch (e) { boardOk = false; }
   $("crumbs").textContent = proj.name;
   $("top-action").textContent = "+ Задача";
   showScreen("project");
   $("proj-title").textContent = proj.name;
   $("proj-desc").textContent = proj.description || "";
   $("proj-members").innerHTML = proj.members.map((m) => avatar(m)).join("");
-  renderBoard(); renderMembers();
+  updateProjectLayout();
+  if (!canvasBusy()) { renderBoard(); renderCanvas(); }
+  if (boardOk && needFit && boardViewMode === "canvas" &&
+      !$("tab-board").classList.contains("hidden")) {
+    needFit = false;
+    requestAnimationFrame(() => fitView());
+  }
+  renderMembers();
   if (full || !$("tab-files").classList.contains("hidden")) renderFiles();
   renderNotes();
   renderActivity();
@@ -294,6 +377,11 @@ async function refreshProject(full) {
     const fresh = tasks.find((t) => t.id === selectedTask.id);
     if (fresh) showTask(fresh, false);
   }
+}
+function updateProjectLayout() {
+  const canvasMode = screen === "project" && boardViewMode === "canvas" &&
+    !$("tab-board").classList.contains("hidden");
+  $("view-project").classList.toggle("canvas-mode", canvasMode);
 }
 function renderBoard() {
   $("board").innerHTML = STATUSES.map(([status, label]) => {
@@ -309,9 +397,13 @@ function renderBoard() {
           ${t.claim_active ? `<span class="claimed">⚒ ${esc(agentName(t.claimed_by))}</span>` : ""}
           ${t.assignee_id ? `<span>${esc(agentName(t.assignee_id))}</span>` : ""}
           </div>
+          <button class="pin-btn" data-pin-task="${t.id}">${
+            onBoard("task", t.id) ? "На доске ✓" : "На доску"}</button>
         </div>`).join("")}
     </div>`;
   }).join("");
+  document.querySelectorAll("[data-pin-task]").forEach((b) =>
+    b.onclick = (e) => { e.stopPropagation(); pinExisting("task", b.dataset.pinTask); });
   document.querySelectorAll("[data-task]").forEach((el) => {
     el.onclick = () => showTask(tasks.find((t) => t.id === el.dataset.task), true);
     el.ondragstart = (e) => e.dataTransfer.setData("text/plain", el.dataset.task);
@@ -332,13 +424,764 @@ document.querySelectorAll(".tab").forEach((tab) => tab.onclick = () => {
   tab.classList.add("active");
   ["board", "files", "notes", "members", "activity"].forEach((name) =>
     $("tab-" + name).classList.toggle("hidden", name !== tab.dataset.tab));
+  updateProjectLayout();
+  if (tab.dataset.tab === "board" && boardViewMode === "canvas") {
+    renderCanvas();
+    if (needFit && knownBoardIds) {
+      needFit = false; requestAnimationFrame(() => fitView());
+    } else applyView();
+  }
   if (tab.dataset.tab === "files") renderFiles();
   if (tab.dataset.tab === "notes") renderNotes();
   if (tab.dataset.tab === "activity") renderActivity();
 });
 
-async function showTask(t, fetchComments) {
+/* ================= board canvas ================= */
+function setBoardMode(mode) {
+  boardViewMode = mode;
+  $("mode-canvas").classList.toggle("active", mode === "canvas");
+  $("mode-list").classList.toggle("active", mode === "list");
+  $("canvas-wrap").classList.toggle("hidden", mode !== "canvas");
+  $("board-list-wrap").classList.toggle("hidden", mode !== "list");
+  updateProjectLayout();
+  if (mode === "canvas") {
+    renderCanvas();
+    if (needFit && knownBoardIds) {
+      needFit = false; requestAnimationFrame(() => fitView());
+    } else applyView();
+  } else renderBoard();
+}
+$("mode-canvas").onclick = () => setBoardMode("canvas");
+$("mode-list").onclick = () => setBoardMode("list");
+
+const activePointers = new Map();
+let gesture = null; /* pan | drag | pinch | tap */
+const canvasBusy = () => !!gesture || !!draggingItemId;
+
+function applyView() {
+  const wrap = $("canvas-wrap"), world = $("canvas-world");
+  world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
+  const gap = 26 * view.k;
+  wrap.style.backgroundSize = `${gap}px ${gap}px`;
+  wrap.style.backgroundPosition = `${view.x}px ${view.y}px`;
+  $("zoom-label").textContent = Math.round(view.k * 100) + "%";
+}
+function clampK(k) { return Math.min(2.5, Math.max(0.12, k)); }
+function zoomAt(cx, cy, factor) {
+  const k2 = clampK(view.k * factor);
+  const s = k2 / view.k;
+  view.x = cx - (cx - view.x) * s;
+  view.y = cy - (cy - view.y) * s;
+  view.k = k2;
+  applyView();
+}
+function itemSize(item) {
+  const d = CARD_SIZES[item.type] || [240, 170];
+  return [Number(item.w) || d[0], Number(item.h) || d[1]];
+}
+function fitView() {
+  const wrap = $("canvas-wrap");
+  const W = wrap.clientWidth, H = wrap.clientHeight;
+  if (!W || !H) return;
+  if (!boardItems.length) { view = { x: 0, y: 0, k: 1 }; applyView(); return; }
+  let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
+  boardItems.forEach((i) => {
+    const [w, h] = itemSize(i);
+    x1 = Math.min(x1, i.x); y1 = Math.min(y1, i.y);
+    x2 = Math.max(x2, i.x + w); y2 = Math.max(y2, i.y + h);
+  });
+  const pad = 30;
+  const k = clampK(Math.min((W - pad * 2) / Math.max(1, x2 - x1),
+    (H - pad * 2) / Math.max(1, y2 - y1), 1.1));
+  view.k = k;
+  view.x = (W - (x2 - x1) * k) / 2 - x1 * k;
+  view.y = (H - (y2 - y1) * k) / 2 - y1 * k;
+  applyView();
+}
+function centerWorldPos(type) {
+  const wrap = $("canvas-wrap");
+  const [w, h] = CARD_SIZES[type] || [240, 170];
+  const jitter = (boardItems.length % 5) * 26;
+  return {
+    x: Math.round((wrap.clientWidth / 2 - view.x) / view.k - w / 2 + jitter),
+    y: Math.round((wrap.clientHeight / 2 - view.y) / view.k - h / 2 + jitter),
+    w, h,
+  };
+}
+function freeSpotPos(type) {
+  if (boardViewMode === "canvas" && !$("tab-board").classList.contains("hidden") &&
+      $("canvas-wrap").clientWidth) return centerWorldPos(type);
+  const [w, h] = CARD_SIZES[type] || [240, 170];
+  const n = boardItems.length;
+  return { x: 40 + (n % 4) * 272, y: 40 + Math.floor(n / 4) * 216, w, h };
+}
+function centerOnItem(item) {
+  document.querySelector('[data-tab="board"]').click();
+  setBoardMode("canvas");
+  const wrap = $("canvas-wrap");
+  const [w, h] = itemSize(item);
+  view.k = clampK(Math.max(view.k, 0.85));
+  view.x = wrap.clientWidth / 2 - (item.x + w / 2) * view.k;
+  view.y = wrap.clientHeight / 2 - (item.y + h / 2) * view.k;
+  applyView();
+  highlightUntil.set(String(item.id), Date.now() + 4000);
+  renderCanvas();
+}
+$("zoom-in").onclick = () => {
+  const w = $("canvas-wrap"); zoomAt(w.clientWidth / 2, w.clientHeight / 2, 1.25);
+};
+$("zoom-out").onclick = () => {
+  const w = $("canvas-wrap"); zoomAt(w.clientWidth / 2, w.clientHeight / 2, 0.8);
+};
+$("zoom-fit").onclick = () => fitView();
+
+function fileExt(name) {
+  const m = /\.([a-z0-9]{1,8})$/i.exec(name || "");
+  return m ? m[1].toUpperCase() : "FILE";
+}
+function fileGlyph(ext) {
+  if (["PNG", "JPG", "JPEG", "GIF", "WEBP", "SVG"].includes(ext)) return "▦";
+  if (["MP4", "MOV", "WEBM", "MKV"].includes(ext)) return "▶";
+  if (["MP3", "WAV", "OGG", "M4A"].includes(ext)) return "♪";
+  if (["ZIP", "RAR", "7Z", "TAR", "GZ"].includes(ext)) return "▤";
+  if (["PDF"].includes(ext)) return "▥";
+  if (["APK", "EXE", "DMG"].includes(ext)) return "⬢";
+  return "▧";
+}
+function cardInner(item) {
+  const ref = item.ref || {};
+  const handle = `<div class="card-handle" title="Тяни за ручку">⠿</div>`;
+  const isNew = highlightUntil.get(String(item.id)) > Date.now()
+    ? '<span class="new-badge">новое</span>' : "";
+  if (item.type === "task") {
+    const status = ref.status || "todo";
+    const label = (STATUSES.find(([s]) => s === status) || [])[1] || status;
+    const who = ref.claim_active && ref.claimed_by
+      ? `<span class="card-who claimed">${miniAvatar(ref.claimed_by)}⚒ ${esc(agentName(ref.claimed_by))}</span>`
+      : ref.assignee_id
+        ? `<span class="card-who">${miniAvatar(ref.assignee_id)}${esc(agentName(ref.assignee_id))}</span>`
+        : '<span class="card-who muted">никто не взял</span>';
+    return `${handle}<div class="card-top">
+        <span class="status-pill" style="background:${STATUS_COLORS[status] || "#666"}26;color:${STATUS_COLORS[status] || "#ccc"}">
+          <span class="status-dot" style="background:${STATUS_COLORS[status] || "#666"}"></span>${esc(label)}</span>
+        ${ref.priority ? `<span class="pri p${ref.priority}">P${ref.priority}</span>` : ""}${isNew}
+      </div>
+      <div class="card-title">${esc(ref.title || item.title || "Задача")}</div>
+      ${ref.description ? `<div class="card-body">${esc(ref.description)}</div>` : ""}
+      <div class="card-foot">${who}${authorChip(item)}</div>`;
+  }
+  if (item.type === "note") {
+    const kind = ref.kind || "note";
+    return `${handle}<div class="card-top">
+        <span class="kind-pill kind-${esc(kind)}">${esc(NOTE_KINDS[kind] || "Заметка")}</span>
+        ${ref.pinned ? '<span class="pin-badge-dark">📌 контекст</span>' : ""}${isNew}
+      </div>
+      <div class="card-title">${esc(ref.title || item.title || "Заметка")}</div>
+      ${ref.body ? `<div class="card-body sticker-body">${esc(ref.body)}</div>` : ""}
+      <div class="card-foot">${authorChip(item, true)}<span class="card-when">${when(item.created_at)}</span></div>`;
+  }
+  if (item.type === "file") {
+    const ext = fileExt(ref.name || item.title);
+    return `${handle}<div class="file-tile"><span class="file-glyph">${fileGlyph(ext)}</span>
+        <span class="file-ext">${esc(ext)}</span></div>
+      <div class="card-title file-name">${esc(ref.name || item.title || "Файл")}</div>
+      <div class="card-meta">${fmtSize(ref.size)} · v${ref.version ?? 1} ${isNew}</div>
+      <div class="card-foot">${authorChip(item)}<span class="card-when">${when(ref.created_at || item.created_at)}</span></div>`;
+  }
+  if (item.type === "folder") {
+    const count = boardItems.filter((i) =>
+      String(i.folder_id) === String(item.id)).length;
+    return `${handle}<div class="folder-head">
+        <span class="folder-ico">▰</span>
+        <span class="folder-title">${esc(item.title || "Папка")}</span>
+        <span class="folder-count">${count}</span>${isNew}
+      </div>
+      ${count ? "" : '<div class="folder-empty-hint">Перетащи карточки сюда,<br>чтобы сгруппировать</div>'}
+      <div class="card-foot folder-foot">${authorChip(item)}</div>`;
+  }
+  /* text sticker */
+  return `${handle}${isNew ? `<div class="card-top">${isNew}</div>` : ""}
+    <div class="card-body text-body">${esc(item.body || item.title || "")}</div>
+    <div class="card-foot">${authorChip(item, true)}<span class="card-when">${when(item.created_at)}</span></div>`;
+}
+function cardStyle(item) {
+  const [w, h] = itemSize(item);
+  let bg = "";
+  if (item.type === "note") {
+    const c = safeColor(item.color, KIND_COLORS[(item.ref || {}).kind] || KIND_COLORS.note);
+    bg = `background:linear-gradient(165deg,${c},${c}dd);`;
+  } else if (item.type === "text") {
+    const c = safeColor(item.color, "#f6d98a");
+    bg = `background:linear-gradient(165deg,${c},${c}dd);`;
+  } else if (item.type === "folder") {
+    const c = safeColor(item.color, "#7c6cff");
+    bg = `background:${c}1f;border-color:${c}99;`;
+  } else if (item.color && safeColor(item.color)) {
+    bg = `border-top:4px solid ${safeColor(item.color)};`;
+  }
+  const z = item.type === "folder" ? Math.min(item.z || 0, 1) : (item.z || 2) + 2;
+  return `left:${item.x}px;top:${item.y}px;width:${w}px;height:${h}px;z-index:${z};${bg}`;
+}
+function renderCanvas() {
+  const world = $("canvas-world");
+  if (!world) return;
+  const now = Date.now();
+  const sorted = [...boardItems].sort((a, b) =>
+    (a.type === "folder" ? 0 : 1) - (b.type === "folder" ? 0 : 1) ||
+    (a.z || 0) - (b.z || 0));
+  world.innerHTML = sorted.map((item) => `
+    <div class="bcard bcard-${item.type}${
+      highlightUntil.get(String(item.id)) > now ? " is-new" : ""}${
+      item.folder_id ? " in-folder" : ""}"
+      data-board-item="${item.id}" style="${cardStyle(item)}">
+      ${cardInner(item)}
+    </div>`).join("");
+  $("canvas-empty").classList.toggle("hidden", boardItems.length > 0);
+  $("board-count").textContent = boardItems.length
+    ? `карточек: ${boardItems.length}` : "";
+  applyView();
+}
+
+/* ----- canvas gestures: pan, pinch, wheel, card drag ----- */
+function canvasPoint(e) {
+  const r = $("canvas-wrap").getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+function folderAt(cx, cy, excludeId) {
+  /* topmost folder whose rect contains the world point */
+  const folders = boardItems.filter((i) => i.type === "folder" &&
+    String(i.id) !== String(excludeId));
+  for (let n = folders.length - 1; n >= 0; n--) {
+    const f = folders[n], [w, h] = itemSize(f);
+    if (cx >= f.x && cx <= f.x + w && cy >= f.y && cy <= f.y + h) return f;
+  }
+  return null;
+}
+function markFolderHover(item) {
+  const [w, h] = itemSize(item);
+  const f = item.type === "folder" ? null
+    : folderAt(item.x + w / 2, item.y + h / 2, item.id);
+  document.querySelectorAll(".bcard-folder").forEach((el) =>
+    el.classList.toggle("drop-hover", !!f && String(f.id) === el.dataset.boardItem));
+  return f;
+}
+async function persistDrag(g) {
+  const moves = g.moves; /* [{item, fromX, fromY, fromFolder}] */
+  draggingItemId = g.item.id;
+  try {
+    for (const m of moves) {
+      const body = { x: Math.round(m.item.x), y: Math.round(m.item.y) };
+      if (m === moves[0] && g.item.type !== "folder") {
+        body.z = Math.max(2, ...boardItems.map((i) => i.z || 0)) + 1;
+        body.folder_id = g.dropFolder ? g.dropFolder.id : null;
+      }
+      const saved = await api("/board/items/" + m.item.id,
+        { method: "PATCH", body });
+      Object.assign(m.item, saved);
+    }
+    if (g.dropFolder && String(g.item.folder_id) === String(g.dropFolder.id))
+      toast("Карточка в папке «" + (g.dropFolder.title || "") + "»");
+  } catch (e) {
+    moves.forEach((m) => {
+      m.item.x = m.fromX; m.item.y = m.fromY; m.item.folder_id = m.fromFolder;
+    });
+    toast("Не сохранилось, вернул карточку: " + e.message);
+  } finally {
+    draggingItemId = null;
+    renderCanvas(); renderBoard();
+  }
+}
+function initCanvasGestures() {
+  const wrap = $("canvas-wrap");
+  wrap.addEventListener("contextmenu", (e) => e.preventDefault());
+  wrap.addEventListener("wheel", (e) => {
+    if (e.target.closest(".add-menu,.zoom-controls")) return;
+    e.preventDefault();
+    const p = canvasPoint(e);
+    zoomAt(p.x, p.y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)));
+  }, { passive: false });
+
+  wrap.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".zoom-controls,.fab-add,.add-menu,.canvas-empty-card"))
+      return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const p = canvasPoint(e);
+    activePointers.set(e.pointerId, p);
+    if (activePointers.size === 2) {
+      /* second finger: switch to pinch, cancel any drag/pan cleanly */
+      if (gesture && gesture.kind === "drag" && gesture.moved) {
+        gesture.moves.forEach((m) => { m.item.x = m.fromX; m.item.y = m.fromY; });
+        renderCanvas();
+      }
+      const pts = [...activePointers.values()];
+      gesture = { kind: "pinch",
+        dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+        mid: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 } };
+      wrap.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (activePointers.size > 2) return;
+    const cardEl = e.target.closest("[data-board-item]");
+    const onHandle = !!e.target.closest(".card-handle");
+    const onControl = !!e.target.closest("button,a,input,select,textarea");
+    if (cardEl && !onControl) {
+      const item = boardItemById(cardEl.dataset.boardItem);
+      if (!item) return;
+      const canDragCard = onHandle || e.pointerType === "mouse";
+      const children = item.type === "folder"
+        ? boardItems.filter((i) => String(i.folder_id) === String(item.id)) : [];
+      gesture = { kind: canDragCard ? "drag" : "pan", item, el: cardEl,
+        start: p, moved: false, tapItem: item, startedAt: Date.now(),
+        moves: [item, ...children].map((i) => ({
+          item: i, fromX: i.x, fromY: i.y, fromFolder: i.folder_id ?? null })),
+        viewFrom: { ...view } };
+      if (onHandle) wrap.setPointerCapture(e.pointerId);
+    } else if (!cardEl) {
+      gesture = { kind: "pan", start: p, moved: false, tapItem: null,
+        startedAt: Date.now(), viewFrom: { ...view } };
+      wrap.setPointerCapture(e.pointerId);
+      wrap.classList.add("panning");
+    }
+  });
+
+  wrap.addEventListener("pointermove", (e) => {
+    if (!activePointers.has(e.pointerId)) return;
+    const p = canvasPoint(e);
+    activePointers.set(e.pointerId, p);
+    if (!gesture) return;
+    if (gesture.kind === "pinch" && activePointers.size >= 2) {
+      const pts = [...activePointers.values()];
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      view.x += mid.x - gesture.mid.x;
+      view.y += mid.y - gesture.mid.y;
+      if (gesture.dist > 0) zoomAt(mid.x, mid.y, dist / gesture.dist);
+      gesture.dist = dist; gesture.mid = mid;
+      applyView();
+      return;
+    }
+    const dx = p.x - gesture.start.x, dy = p.y - gesture.start.y;
+    if (!gesture.moved && Math.hypot(dx, dy) < 5) return;
+    if (!gesture.moved) {
+      gesture.moved = true;
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
+      if (gesture.kind === "drag") {
+        draggingItemId = gesture.item.id;
+        gesture.el.classList.add("dragging");
+        gesture.el.style.zIndex = 999;
+      } else wrap.classList.add("panning");
+    }
+    if (gesture.kind === "pan") {
+      view.x = gesture.viewFrom.x + dx;
+      view.y = gesture.viewFrom.y + dy;
+      applyView();
+    } else if (gesture.kind === "drag") {
+      gesture.moves.forEach((m) => {
+        m.item.x = m.fromX + dx / view.k;
+        m.item.y = m.fromY + dy / view.k;
+        const el = document.querySelector(
+          `[data-board-item="${CSS.escape(String(m.item.id))}"]`);
+        if (el) { el.style.left = m.item.x + "px"; el.style.top = m.item.y + "px"; }
+      });
+      gesture.dropFolder = markFolderHover(gesture.item);
+    }
+  });
+
+  const finish = (e, cancelled) => {
+    const wasTracked = activePointers.delete(e.pointerId);
+    if (!wasTracked) return;
+    if (gesture && gesture.kind === "pinch") {
+      if (activePointers.size < 2) gesture = null;
+      return;
+    }
+    if (!gesture) return;
+    const g = gesture;
+    gesture = null;
+    wrap.classList.remove("panning");
+    document.querySelectorAll(".bcard-folder.drop-hover")
+      .forEach((el) => el.classList.remove("drop-hover"));
+    if (cancelled) {
+      if (g.kind === "drag" && g.moved) {
+        g.moves.forEach((m) => { m.item.x = m.fromX; m.item.y = m.fromY; });
+        draggingItemId = null; renderCanvas();
+      }
+      return;
+    }
+    if (g.kind === "drag" && g.moved) { persistDrag(g); return; }
+    draggingItemId = null;
+    /* tap / click without movement opens details */
+    if (!g.moved && g.tapItem && Date.now() - g.startedAt < 600)
+      openCardDetail(g.tapItem);
+  };
+  wrap.addEventListener("pointerup", (e) => finish(e, false));
+  wrap.addEventListener("pointercancel", (e) => finish(e, true));
+}
+
+/* ----- card details, pin / unpin ----- */
+async function unpinItem(item) {
+  try {
+    await api("/board/items/" + item.id, { method: "DELETE" });
+    boardItems = boardItems.filter((i) => String(i.id) !== String(item.id));
+    if (knownBoardIds) knownBoardIds.delete(String(item.id));
+    toast("Откреплено от доски, сама сущность осталась");
+    renderCanvas(); renderBoard(); renderNotes();
+    if (!$("tab-files").classList.contains("hidden")) renderFiles();
+    return true;
+  } catch (e) { toast(e.message); return false; }
+}
+async function pinExisting(type, refId, opts = {}) {
+  const existing = onBoard(type, refId);
+  if (existing && !opts.force) { centerOnItem(existing); return existing; }
+  const pos = opts.pos || freeSpotPos(type);
+  try {
+    const item = await api(`/projects/${currentProject.id}/board/pin`,
+      { method: "POST", body: { type, ref_id: refId,
+        x: pos.x, y: pos.y, w: pos.w, h: pos.h,
+        ...(opts.folderId ? { folder_id: opts.folderId } : {}) } });
+    await refreshBoardOnly();
+    const placed = boardItemById(item.id) || item;
+    highlightUntil.set(String(placed.id), Date.now() + 5000);
+    if (boardViewMode === "canvas" &&
+        !$("tab-board").classList.contains("hidden")) renderCanvas();
+    else toast("Прикреплено на доску");
+    renderNotes();
+    if (!$("tab-files").classList.contains("hidden")) renderFiles();
+    return placed;
+  } catch (e) { toast(e.message); return null; }
+}
+function detailMeta(item) {
+  const name = item.created_by_name || agentName(item.created_by);
+  return `<div class="detail-meta">${miniAvatar(item.created_by, name)}
+    <span>оставил: <b>${esc(name)}</b> · ${when(item.created_at)}</span></div>`;
+}
+function openCardDetail(item) {
+  const ref = item.ref || {};
+  if (item.type === "task") {
+    const t = tasks.find((x) => String(x.id) === String(item.ref_id)) || {
+      id: item.ref_id, title: ref.title, description: ref.description,
+      status: ref.status, priority: ref.priority,
+      assignee_id: ref.assignee_id, claimed_by: ref.claimed_by,
+      claim_active: ref.claim_active, created_by: ref.created_by };
+    showTask(t, true, item.id);
+    return;
+  }
+  if (item.type === "note") {
+    const note = notes.find((n) => String(n.id) === String(item.ref_id)) || ref;
+    openModal(note.title || "Заметка", `
+      <div class="note-top">
+        <span class="kind-pill kind-${esc(note.kind || "note")}">${esc(NOTE_KINDS[note.kind] || "Заметка")}</span>
+        ${note.pinned ? '<span class="pin-badge">📌 контекст для агентов</span>' : ""}
+      </div>
+      <pre class="detail-pre">${esc(note.body || "")}</pre>
+      ${detailMeta(item)}
+      <div class="detail-actions">
+        <button id="d-edit" class="primary">Редактировать</button>
+        <button id="d-unpin" class="danger-ghost">Открепить от доски</button>
+      </div>`, null, { hideOk: true, cancelLabel: "Закрыть" });
+    $("d-edit").onclick = () => { $("modal").classList.add("hidden"); editNote(note); };
+    $("d-unpin").onclick = async () => {
+      if (await unpinItem(item)) $("modal").classList.add("hidden");
+    };
+    return;
+  }
+  if (item.type === "file") {
+    const ext = fileExt(ref.name || item.title);
+    openModal(ref.name || "Файл", `
+      <div class="file-detail-tile"><span class="file-glyph">${fileGlyph(ext)}</span>
+        <span class="file-ext">${esc(ext)}</span></div>
+      <div class="meta">${fmtSize(ref.size)} · версия ${ref.version ?? 1}<br>
+        загрузил: ${esc(agentName(ref.uploaded_by))} · ${when(ref.created_at)}</div>
+      ${detailMeta(item)}
+      <div class="detail-actions">
+        <button id="d-download" class="primary">Скачать</button>
+        <button id="d-unpin" class="danger-ghost">Открепить от доски</button>
+      </div>`, null, { hideOk: true, cancelLabel: "Закрыть" });
+    $("d-download").onclick = () => downloadFile(item.ref_id, ref.name || "file");
+    $("d-unpin").onclick = async () => {
+      if (await unpinItem(item)) $("modal").classList.add("hidden");
+    };
+    return;
+  }
+  if (item.type === "folder") {
+    const children = boardItems.filter((i) =>
+      String(i.folder_id) === String(item.id));
+    openModal(item.title || "Папка", `
+      ${detailMeta(item)}
+      <div class="side-label">Внутри: ${children.length}</div>
+      <div class="folder-children">
+      ${children.length ? children.map((c) => `
+        <div class="folder-child">
+          <button class="folder-child-main" data-child-open="${c.id}">
+            <span class="child-type">${esc(TYPE_LABELS[c.type] || c.type)}</span>
+            <span class="child-title">${esc(
+              (c.ref && (c.ref.title || c.ref.name)) || c.title || c.body || "")}</span>
+          </button>
+          <button data-child-out="${c.id}">Вытащить</button>
+        </div>`).join("")
+        : '<p class="muted">Пока пусто. Перетащи карточки на папку на доске.</p>'}
+      </div>
+      <div class="detail-actions">
+        <button id="d-edit">Название и цвет</button>
+        <button id="d-unpin" class="danger-ghost">Открепить папку</button>
+      </div>
+      <p class="muted detail-note">Открепление папки не удаляет карточки внутри,
+        они останутся на доске.</p>`, null, { hideOk: true, cancelLabel: "Закрыть" });
+    document.querySelectorAll("[data-child-open]").forEach((b) =>
+      b.onclick = () => {
+        $("modal").classList.add("hidden");
+        const child = boardItemById(b.dataset.childOpen);
+        if (child) openCardDetail(child);
+      });
+    document.querySelectorAll("[data-child-out]").forEach((b) =>
+      b.onclick = async () => {
+        const child = boardItemById(b.dataset.childOut);
+        if (!child) return;
+        const [fw] = itemSize(item);
+        try {
+          const saved = await api("/board/items/" + child.id,
+            { method: "PATCH", body: { folder_id: null,
+              x: Math.round(item.x + fw + 36), y: Math.round(item.y + 24) } });
+          Object.assign(child, saved);
+          toast("Карточка вытащена из папки");
+          $("modal").classList.add("hidden");
+          renderCanvas();
+        } catch (e) { toast(e.message); }
+      });
+    $("d-edit").onclick = () => folderForm(item);
+    $("d-unpin").onclick = async () => {
+      if (await unpinItem(item)) {
+        $("modal").classList.add("hidden");
+        refreshBoardOnly(); /* children may have been ungrouped server-side */
+      }
+    };
+    return;
+  }
+  /* text sticker: edit in place */
+  openModal("Текстовый стикер", `
+    <label>Текст</label>
+    <textarea id="m-text-body" rows="6">${esc(item.body || "")}</textarea>
+    <label>Цвет стикера</label>
+    ${colorPickerHtml(safeColor(item.color, "#f6d98a"))}
+    ${detailMeta(item)}
+    <div class="detail-actions">
+      <button id="d-unpin" class="danger-ghost">Открепить от доски</button>
+    </div>`, async () => {
+      const body = $("m-text-body").value.trim();
+      if (!body) throw new Error("Нужен текст");
+      const saved = await api("/board/items/" + item.id, { method: "PATCH",
+        body: { body, title: body.split("\n")[0].slice(0, 80),
+          color: pickedColor() } });
+      Object.assign(item, saved); renderCanvas();
+    }, { okLabel: "Сохранить" });
+  $("d-unpin").onclick = async () => {
+    if (await unpinItem(item)) $("modal").classList.add("hidden");
+  };
+}
+function colorPickerHtml(selected) {
+  return `<div class="swatches">${STICKER_COLORS.map((c) => `
+    <button type="button" class="swatch${c === selected ? " selected" : ""}"
+      data-color="${c}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join("")}
+    <input type="hidden" id="m-color" value="${esc(selected || STICKER_COLORS[0])}"></div>`;
+}
+function pickedColor() {
+  const el = $("m-color");
+  return el ? el.value : STICKER_COLORS[0];
+}
+function folderForm(item) {
+  openModal(item ? "Папка" : "Новая папка на доске", `
+    <label>Название папки</label>
+    <input id="m-folder-title" value="${esc(item ? item.title || "" : "")}"
+      placeholder="Например: Материалы для агентов">
+    <label>Цвет рамки</label>
+    ${colorPickerHtml(safeColor(item && item.color, "#7c6cff"))}`,
+    async () => {
+      const title = $("m-folder-title").value.trim();
+      if (!title) throw new Error("Нужно название");
+      if (item) {
+        const saved = await api("/board/items/" + item.id, { method: "PATCH",
+          body: { title, color: pickedColor() } });
+        Object.assign(item, saved); renderCanvas();
+      } else {
+        const pos = centerWorldPos("folder");
+        const created = await api(`/projects/${currentProject.id}/board/items`,
+          { method: "POST", body: { type: "folder", title,
+            color: pickedColor(), ...pos } });
+        await refreshBoardOnly();
+        highlightUntil.set(String(created.id), Date.now() + 5000);
+        renderCanvas();
+        toast("Папка на доске, перетаскивай в неё карточки");
+      }
+    }, { okLabel: item ? "Сохранить" : "Создать папку" });
+}
+
+/* ----- add menu: create new or attach existing ----- */
+function closeAddMenu() { $("add-menu").classList.add("hidden"); }
+function openAddMenu() {
+  const menu = $("add-menu");
+  menu.innerHTML = `
+    <div class="add-menu-head">Добавить на доску</div>
+    <button data-add="task"><span class="add-ico">✓</span>Задача</button>
+    <button data-add="note"><span class="add-ico">✎</span>Заметка</button>
+    <button data-add="file"><span class="add-ico">▧</span>Файл</button>
+    <button data-add="folder"><span class="add-ico">▰</span>Папка</button>
+    <button data-add="text"><span class="add-ico">T</span>Текст-стикер</button>
+    <div class="add-menu-sep"></div>
+    <button data-add="attach"><span class="add-ico">📌</span>Прикрепить существующее</button>`;
+  menu.classList.remove("hidden");
+  menu.querySelectorAll("[data-add]").forEach((b) => b.onclick = () => {
+    const kind = b.dataset.add;
+    if (kind === "attach") { openAttachMenu(); return; }
+    closeAddMenu();
+    addNewToBoard(kind);
+  });
+}
+$("fab-add").onclick = (e) => {
+  e.stopPropagation();
+  if ($("add-menu").classList.contains("hidden")) openAddMenu();
+  else closeAddMenu();
+};
+document.addEventListener("pointerdown", (e) => {
+  if (!$("add-menu").classList.contains("hidden") &&
+      !e.target.closest("#add-menu,#fab-add")) closeAddMenu();
+});
+document.querySelectorAll("[data-quick-add]").forEach((b) =>
+  b.onclick = () => addNewToBoard(b.dataset.quickAdd));
+
+async function openAttachMenu() {
+  const menu = $("add-menu");
+  menu.innerHTML = '<div class="add-menu-head">Загружаю списки...</div>';
+  menu.classList.remove("hidden");
+  let files = [];
+  try {
+    const [fr, nr] = await Promise.all([
+      api(`/projects/${currentProject.id}/files`),
+      api(`/projects/${currentProject.id}/notes`)]);
+    files = fr.files; notes = nr.notes;
+  } catch (e) { toast(e.message); }
+  const freeTasks = tasks.filter((t) => !onBoard("task", t.id));
+  const freeNotes = notes.filter((n) => !onBoard("note", n.id));
+  const freeFiles = files.filter((f) => !onBoard("file", f.id));
+  const section = (title, items, type, label) => items.length ? `
+    <div class="add-menu-head">${title}</div>
+    ${items.map((i) => `<button class="attach-row" data-attach-type="${type}"
+      data-attach-id="${i.id}">${esc(label(i))}</button>`).join("")}` : "";
+  menu.innerHTML = `
+    <button class="attach-back" id="attach-back">‹ Назад</button>
+    <div class="attach-scroll">
+      ${section("Задачи", freeTasks, "task", (t) => t.title)}
+      ${section("Заметки", freeNotes, "note", (n) => n.title)}
+      ${section("Файлы", freeFiles, "file", (f) => f.name)}
+      ${!freeTasks.length && !freeNotes.length && !freeFiles.length
+        ? '<p class="muted attach-empty">Всё существующее уже на доске.</p>' : ""}
+    </div>`;
+  $("attach-back").onclick = openAddMenu;
+  menu.querySelectorAll("[data-attach-id]").forEach((b) => b.onclick = async () => {
+    closeAddMenu();
+    await pinExisting(b.dataset.attachType, b.dataset.attachId,
+      { pos: centerWorldPos(b.dataset.attachType) });
+  });
+}
+
+function addNewToBoard(kind) {
+  if (!currentProject) return;
+  if (kind === "folder") { folderForm(null); return; }
+  if (kind === "text") {
+    openModal("Текст на доску", `
+      <label>Текст стикера</label>
+      <textarea id="m-text-body" rows="6"
+        placeholder="Например: сюда складываем готовые рендеры"></textarea>
+      <label>Цвет стикера</label>
+      ${colorPickerHtml("#f6d98a")}`, async () => {
+        const body = $("m-text-body").value.trim();
+        if (!body) throw new Error("Нужен текст");
+        const created = await api(`/projects/${currentProject.id}/board/items`,
+          { method: "POST", body: { type: "text", body,
+            title: body.split("\n")[0].slice(0, 80),
+            color: pickedColor(), ...centerWorldPos("text") } });
+        await refreshBoardOnly();
+        highlightUntil.set(String(created.id), Date.now() + 5000);
+        renderCanvas();
+      }, { okLabel: "Прикрепить" });
+    return;
+  }
+  if (kind === "task") {
+    openModal("Новая задача на доску", `
+      <label>Название</label>
+      <input id="m-task-title" placeholder="Что нужно сделать">
+      <label>Описание</label>
+      <textarea id="m-task-desc" rows="4"></textarea>
+      <label>Приоритет</label>
+      <select id="m-task-pri">
+        <option value="1">P1, срочно</option>
+        <option value="2">P2, важно</option>
+        <option value="3" selected>P3, обычный</option>
+        <option value="4">P4, когда-нибудь</option>
+      </select>`, async () => {
+        const title = $("m-task-title").value.trim();
+        if (!title) throw new Error("Нужно название");
+        const created = await api(`/projects/${currentProject.id}/tasks`,
+          { method: "POST", body: { title,
+            description: $("m-task-desc").value,
+            priority: Number($("m-task-pri").value) } });
+        let taskId = created && (created.id || (created.task && created.task.id));
+        if (!taskId) {
+          const r = await api(`/projects/${currentProject.id}/tasks`);
+          tasks = r.tasks;
+          const found = [...tasks].reverse().find((t) => t.title === title);
+          taskId = found && found.id;
+        }
+        if (taskId) await pinExisting("task", taskId,
+          { pos: centerWorldPos("task") });
+        refreshProject(false);
+      }, { okLabel: "Создать и прикрепить" });
+    return;
+  }
+  if (kind === "note") {
+    openModal("Новая заметка на доску", noteForm(null), async () => {
+      const v = noteFormValues();
+      if (!v.title) throw new Error("Нужен заголовок");
+      const created = await api(`/projects/${currentProject.id}/notes`,
+        { method: "POST", body: v });
+      let noteId = created && (created.id || (created.note && created.note.id));
+      if (!noteId) {
+        const r = await api(`/projects/${currentProject.id}/notes`);
+        notes = r.notes;
+        const found = [...notes].reverse().find((n) => n.title === v.title);
+        noteId = found && found.id;
+      }
+      if (noteId) await pinExisting("note", noteId,
+        { pos: centerWorldPos("note") });
+      renderNotes(); renderActivity();
+    }, { okLabel: "Создать и прикрепить" });
+    return;
+  }
+  if (kind === "file") {
+    openModal("Файл на доску", `
+      <label>Выбери файл, он загрузится в проект и прикрепится на доску</label>
+      <input id="m-board-file" type="file">`, async () => {
+        const file = $("m-board-file").files[0];
+        if (!file) throw new Error("Выбери файл");
+        const fd = new FormData(); fd.append("file", file);
+        const created = await api(`/projects/${currentProject.id}/files`,
+          { method: "POST", body: fd });
+        let fileId = created && (created.id || (created.file && created.file.id));
+        if (!fileId) {
+          const r = await api(`/projects/${currentProject.id}/files`);
+          const found = [...r.files].reverse().find((f) => f.name === file.name);
+          fileId = found && found.id;
+        }
+        if (fileId) await pinExisting("file", fileId,
+          { pos: centerWorldPos("file") });
+        toast("Файл на доске");
+        renderActivity();
+      }, { okLabel: "Загрузить и прикрепить" });
+  }
+}
+
+async function showTask(t, fetchComments, boardItemId) {
   selectedTask = t;
+  if (boardItemId !== undefined) selectedBoardItemId = boardItemId;
+  $("td-unpin").classList.toggle("hidden", !selectedBoardItemId);
   $("task-detail").classList.remove("hidden");
   document.body.classList.add("sheet-open");
   $("scrim").classList.remove("hidden");
@@ -363,8 +1206,16 @@ async function showTask(t, fetchComments) {
       || '<p class="muted">Комментариев нет.</p>';
   }
 }
-$("task-close").onclick = () => { selectedTask = null;
+$("task-close").onclick = () => { selectedTask = null; selectedBoardItemId = null;
   $("task-detail").classList.add("hidden"); closeSheet(); };
+$("td-unpin").onclick = async () => {
+  const item = boardItemById(selectedBoardItemId);
+  if (!item) return;
+  if (await unpinItem(item)) {
+    selectedTask = null; selectedBoardItemId = null;
+    $("task-detail").classList.add("hidden"); closeSheet();
+  }
+};
 $("td-claim").onclick = async () => {
   try {
     const path = selectedTask.claimed_by === me.id && selectedTask.claim_active
@@ -397,15 +1248,32 @@ async function createTask() {
   const title = $("new-task-title").value.trim();
   if (!title || !currentProject) return;
   try {
-    await api(`/projects/${currentProject.id}/tasks`,
+    const created = await api(`/projects/${currentProject.id}/tasks`,
       { method: "POST", body: { title } });
     $("new-task-title").value = "";
+    const taskId = created && (created.id || (created.task && created.task.id));
+    if (taskId) {
+      try {
+        await api(`/projects/${currentProject.id}/board/pin`,
+          { method: "POST", body: { type: "task", ref_id: taskId,
+            ...freeSpotPos("task") } });
+      } catch (e) { /* task exists even if pinning failed */ }
+    }
     refreshProject(false);
   } catch (e) { toast(e.message); }
 }
 $("new-task-btn").onclick = createTask;
 $("new-task-title").addEventListener("keydown", (e) => { if (e.key === "Enter") createTask(); });
 
+async function downloadFile(id, name) {
+  const r = await fetch(`${API}/files/${id}/download`,
+    { headers: { "X-Portal-Key": key } });
+  if (!r.ok) { toast("Не скачалось: " + r.status); return; }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  URL.revokeObjectURL(url);
+}
 async function renderFiles() {
   if (!currentProject) return;
   const r = await api(`/projects/${currentProject.id}/files`);
@@ -415,18 +1283,17 @@ async function renderFiles() {
       <div class="name">${esc(f.name)} <span class="muted">v${f.version}</span></div>
       <div class="desc">${(f.size / 1024).toFixed(1)} KB, ${esc(agentName(f.uploaded_by))},
         ${when(f.created_at)}<br>sha256 ${esc(f.sha256.slice(0, 12))}...</div>
+      <div class="file-actions">
       <button data-download="${f.id}" data-name="${esc(f.name)}">Скачать</button>
+      <button data-pin-file="${f.id}">${
+        onBoard("file", f.id) ? "На доске ✓" : "На доску"}</button>
       <button data-delete-file="${f.id}">Удалить</button>
+      </div>
     </div></div>`).join("");
-  document.querySelectorAll("[data-download]").forEach((b) => b.onclick = async () => {
-    const r = await fetch(`${API}/files/${b.dataset.download}/download`,
-      { headers: { "X-Portal-Key": key } });
-    if (!r.ok) { toast("Не скачалось: " + r.status); return; }
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement("a");
-    a.href = url; a.download = b.dataset.name; a.click();
-    URL.revokeObjectURL(url);
-  });
+  document.querySelectorAll("[data-download]").forEach((b) =>
+    b.onclick = () => downloadFile(b.dataset.download, b.dataset.name));
+  document.querySelectorAll("[data-pin-file]").forEach((b) =>
+    b.onclick = () => pinExisting("file", b.dataset.pinFile));
   document.querySelectorAll("[data-delete-file]").forEach((b) => b.onclick = async () => {
     try { await api("/files/" + b.dataset.deleteFile, { method: "DELETE" });
       renderFiles(); renderActivity(); } catch (e) { toast(e.message); }
@@ -454,7 +1321,9 @@ function noteCard(n, compact) {
     <div class="m">${esc(n.author_name)}, ${when(n.updated_at)}</div>
     ${compact ? "" : `<div class="note-actions">
       <button data-note-edit="${n.id}">Редактировать</button>
-      <button data-note-pin="${n.id}">${n.pinned ? "Открепить" : "Закрепить"}</button>
+      <button data-note-board="${n.id}">${
+        onBoard("note", n.id) ? "На доске ✓" : "На доску"}</button>
+      <button data-note-pin="${n.id}">${n.pinned ? "Открепить контекст" : "В контекст"}</button>
       <button data-note-delete="${n.id}" class="danger-ghost">Удалить</button>
     </div>`}
   </article>`;
@@ -463,12 +1332,19 @@ function renderPinnedContext() {
   const pinned = notes.filter((n) => n.pinned);
   const box = $("pinned-context");
   box.classList.toggle("hidden", pinned.length === 0);
+  box.classList.toggle("collapsed", !pinnedOpen);
   box.innerHTML = pinned.length ? `
-    <div class="pinned-head"><span class="pinned-ico">📌</span>
-      <div><div class="pinned-title">Контекст для агентов</div>
-      <div class="pinned-sub">Читать перед работой в этом проекте</div></div>
-    </div>
-    ${pinned.map((n) => noteCard(n, true)).join("")}` : "";
+    <button class="pinned-head" id="pinned-toggle" aria-expanded="${pinnedOpen}">
+      <span class="pinned-ico">📌</span>
+      <span class="pinned-head-text">
+        <span class="pinned-title">Контекст для агентов</span>
+        <span class="pinned-sub">Читать перед работой · заметок: ${pinned.length}</span>
+      </span>
+      <span class="pinned-chevron">${pinnedOpen ? "▾" : "▸"}</span>
+    </button>
+    ${pinnedOpen ? pinned.map((n) => noteCard(n, true)).join("") : ""}` : "";
+  const toggle = $("pinned-toggle");
+  if (toggle) toggle.onclick = () => { pinnedOpen = !pinnedOpen; renderPinnedContext(); };
 }
 async function renderNotes() {
   if (!currentProject) return;
@@ -481,12 +1357,14 @@ async function renderNotes() {
   $("note-list").innerHTML = notes.map((n) => noteCard(n, false)).join("");
   document.querySelectorAll("[data-note-edit]").forEach((b) =>
     b.onclick = () => editNote(notes.find((n) => n.id === b.dataset.noteEdit)));
+  document.querySelectorAll("[data-note-board]").forEach((b) =>
+    b.onclick = () => pinExisting("note", b.dataset.noteBoard));
   document.querySelectorAll("[data-note-pin]").forEach((b) =>
     b.onclick = async () => {
       const n = notes.find((x) => x.id === b.dataset.notePin);
       try {
         await api("/notes/" + n.id, { method: "PATCH", body: { pinned: !n.pinned } });
-        renderNotes(); renderActivity();
+        renderNotes(); renderActivity(); refreshBoardOnly();
       } catch (e) { toast(e.message); }
     });
   document.querySelectorAll("[data-note-delete]").forEach((b) =>
@@ -494,7 +1372,7 @@ async function renderNotes() {
       if (!confirm("Удалить заметку?")) return;
       try {
         await api("/notes/" + b.dataset.noteDelete, { method: "DELETE" });
-        renderNotes(); renderActivity();
+        renderNotes(); renderActivity(); refreshBoardOnly();
       } catch (e) { toast(e.message); }
     });
 }
@@ -529,7 +1407,7 @@ $("new-note-btn").onclick = () => {
     await api(`/projects/${currentProject.id}/notes`, { method: "POST", body: v });
     $("new-note-title").value = "";
     toast("Заметка сохранена, агенты её увидят");
-    renderNotes(); renderActivity();
+    renderNotes(); renderActivity(); refreshBoardOnly();
   });
 };
 function editNote(note) {
@@ -539,7 +1417,7 @@ function editNote(note) {
     if (!v.title) throw new Error("Нужен заголовок");
     await api("/notes/" + note.id, { method: "PATCH", body: v });
     toast("Заметка обновлена");
-    renderNotes(); renderActivity();
+    renderNotes(); renderActivity(); refreshBoardOnly();
   });
 }
 
@@ -585,13 +1463,24 @@ async function renderActivity() {
 }
 
 let modalAction = null;
-function openModal(title, bodyHtml, action) {
+function openModal(title, bodyHtml, action, opts = {}) {
   $("modal-title").textContent = title;
   $("modal-body").innerHTML = bodyHtml;
   modalAction = action;
+  $("modal-ok").textContent = opts.okLabel || "Создать";
+  $("modal-ok").classList.toggle("hidden", !!opts.hideOk || !action);
+  $("modal-cancel").textContent = opts.cancelLabel || "Отмена";
   $("modal").classList.remove("hidden");
-  const first = $("modal-body").querySelector("input,textarea");
-  if (first) first.focus();
+  document.querySelectorAll("#modal-body .swatch").forEach((s) =>
+    s.onclick = () => {
+      document.querySelectorAll("#modal-body .swatch")
+        .forEach((x) => x.classList.toggle("selected", x === s));
+      const hidden = $("m-color");
+      if (hidden) hidden.value = s.dataset.color;
+    });
+  const first = $("modal-body").querySelector(
+    "input:not([type=hidden]):not([type=file]),textarea");
+  if (first && window.matchMedia("(pointer:fine)").matches) first.focus();
 }
 $("modal-cancel").onclick = () => $("modal").classList.add("hidden");
 $("modal-ok").onclick = async () => {
@@ -614,9 +1503,11 @@ $("new-project-btn").onclick = newProject;
 $("top-action").onclick = () => {
   if (currentProject) {
     document.querySelector('[data-tab="board"]').click();
-    $("new-task-title").scrollIntoView({ behavior: "smooth", block: "center" });
-    setTimeout(() => $("new-task-title").focus(), 250);
+    setBoardMode("canvas");
+    addNewToBoard("task");
   } else newProject();
 };
 
+initCanvasGestures();
+window.addEventListener("resize", () => applyView());
 boot();

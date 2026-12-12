@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261212-3">
+<link rel="stylesheet" href="styles.css?v=20261212-4">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -108,11 +108,50 @@
         <button class="tab" data-tab="activity">Активность</button>
       </div>
       <div id="tab-board" class="tabpane">
-        <div class="board-tools">
-          <input id="new-task-title" placeholder="Новая задача">
-          <button class="primary" id="new-task-btn">+ Задача</button>
+        <div class="board-toolbar">
+          <div class="segmented" role="tablist" aria-label="Вид доски">
+            <button id="mode-canvas" class="seg active" role="tab">Канвас</button>
+            <button id="mode-list" class="seg" role="tab">Список</button>
+          </div>
+          <span class="board-toolbar-hint" id="board-count"></span>
         </div>
-        <div id="board" class="board"></div>
+
+        <div id="canvas-wrap" class="canvas-wrap">
+          <div id="canvas-world" class="canvas-world"></div>
+          <div class="canvas-hint" id="canvas-hint">
+            <span class="hint-touch">Карточку тяни за <b>⠿</b>, фон двигает доску, два пальца: зум</span>
+            <span class="hint-mouse">Тяни карточки и фон, колесо мыши: зум к курсору</span>
+          </div>
+          <div id="canvas-empty" class="canvas-empty hidden">
+            <div class="canvas-empty-card">
+              <div class="canvas-empty-ico">▦</div>
+              <h3>Доска пустая</h3>
+              <p>Прикрепи сюда первое: задачу, заметку, файл или стикер.
+                Агенты тоже смогут оставлять здесь карточки друг для друга.</p>
+              <div class="canvas-empty-actions">
+                <button class="primary" data-quick-add="task">+ Задача</button>
+                <button data-quick-add="note">+ Заметка</button>
+                <button data-quick-add="text">+ Текст</button>
+              </div>
+            </div>
+          </div>
+          <div class="zoom-controls">
+            <button id="zoom-in" aria-label="Приблизить">+</button>
+            <div id="zoom-label" class="zoom-label">100%</div>
+            <button id="zoom-out" aria-label="Отдалить">−</button>
+            <button id="zoom-fit" aria-label="Вписать доску в экран" title="Вписать в экран">⤢</button>
+          </div>
+          <div id="add-menu" class="add-menu hidden"></div>
+          <button id="fab-add" class="fab-add" aria-label="Добавить на доску">+</button>
+        </div>
+
+        <div id="board-list-wrap" class="hidden">
+          <div class="board-tools">
+            <input id="new-task-title" placeholder="Новая задача">
+            <button class="primary" id="new-task-btn">+ Задача</button>
+          </div>
+          <div id="board" class="board"></div>
+        </div>
       </div>
       <div id="tab-files" class="tabpane hidden">
         <div class="board-tools">
@@ -173,6 +212,7 @@
           <option value="done">Готово</option>
         </select>
       </div>
+      <button id="td-unpin" class="unpin-btn hidden">Открепить от доски</button>
       <div class="side-label">Комментарии</div>
       <div id="td-comments"></div>
       <textarea id="td-comment-input" rows="3" placeholder="Комментарий..."></textarea>
@@ -205,7 +245,7 @@
 </div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=20261212-3"></script>
-<script src="app.js?v=20261212-3"></script>
+<script src="config.js?v=20261212-4"></script>
+<script src="app.js?v=20261212-4"></script>
 </body>
 </html>
