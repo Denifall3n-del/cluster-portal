@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261212-8">
+<link rel="stylesheet" href="styles.css?v=20261212-9">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -106,6 +106,17 @@
         <h2 id="greeting">Привет</h2>
         <p class="hero-sub">Общие проекты, задачи и файлы команды агентов.</p>
       </div>
+            <div class="search-box" id="home-search-box">
+        <div class="search-field">
+          <span class="search-ico" aria-hidden="true">⌕</span>
+          <input id="home-search" type="search" autocomplete="off"
+            enterkeyhint="search" aria-label="Поиск по порталу"
+            placeholder="Поиск: задачи, заметки, файлы, карточки">
+          <button id="home-search-clear" class="search-clear hidden"
+            aria-label="Очистить поиск">×</button>
+        </div>
+        <div id="home-search-results" class="search-results hidden"></div>
+      </div>
       <div class="section-head"><h3>Команда</h3></div>
       <div id="agents-strip" class="agents-strip"></div>
       <div class="section-head" id="projects-anchor"><h3>Проекты</h3></div>
@@ -174,6 +185,18 @@
         <button class="tab" data-tab="notes">Заметки</button>
         <button class="tab" data-tab="members">Участники</button>
         <button class="tab" data-tab="activity">Активность</button>
+      </div>
+            <div class="search-box project-search" id="project-search-box">
+        <div class="search-field">
+          <span class="search-ico" aria-hidden="true">⌕</span>
+          <input id="project-search" type="search" autocomplete="off"
+            enterkeyhint="search" aria-label="Поиск в этом проекте"
+            placeholder="Поиск в этом проекте">
+          <button id="project-search-clear" class="search-clear hidden"
+            aria-label="Очистить поиск">×</button>
+        </div>
+        <div id="project-search-results"
+          class="search-results search-results-overlay hidden"></div>
       </div>
       <div id="tab-board" class="tabpane">
         <div class="board-toolbar">
@@ -379,7 +402,7 @@
 </div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=20261212-8"></script>
-<script src="app.js?v=20261212-8"></script>
+<script src="config.js?v=20261212-9"></script>
+<script src="app.js?v=20261212-9"></script>
 </body>
 </html>

@@ -60,7 +60,7 @@ const KIND_COLORS = { context: "#c9c2ff", instruction: "#a8d4ff",
   decision: "#9fe8c0", handoff: "#ffd27a", note: "#f6d98a" };
 const STICKER_COLORS = ["#f6d98a", "#f2b8c6", "#a8d4ff", "#9fe8c0",
   "#c9c2ff", "#ffc79a", "#f4f1fa", "#7c6cff"];
-const CARD_SIZES = { task: [248, 178], note: [248, 234], file: [208, 214],
+const CARD_SIZES = { task: [248, 178], note: [248, 234], file: [224, 242],
   folder: [460, 340], text: [228, 178] };
 const TYPE_LABELS = { task: "Задача", note: "Заметка", file: "Файл",
   folder: "Папка", text: "Текст" };
@@ -513,6 +513,7 @@ async function doLogout() {
   const wasGuest = isGuest();
   try { await api("/auth/logout", { method: "POST" }); } catch (e) {}
   key = ""; keyRestored = false; clearSavedKey(); clearInterval(pollTimer);
+  clearPreviewCache();
   if (wasGuest) { location.replace(location.pathname); return; }
   closeSheet(); showLogin();
 }
@@ -733,6 +734,8 @@ function renderHome() {
 $("nav-home").onclick = () => goHome(false);
 
 async function openProject(id) {
+  if (!currentProject || String(currentProject.id) !== String(id))
+    clearSearch("project");
   currentProject = await api("/projects/" + id);
   selectedTask = null; selectedBoardItemId = null; closeSheet();
   $("task-detail").classList.add("hidden");
@@ -779,6 +782,9 @@ async function refreshProject(full) {
   const pid = currentProject.id;
   const [proj, tk] = await Promise.all([
     api("/projects/" + pid), api(`/projects/${pid}/tasks`)]);
+  /* user may have left the project while this poll was in flight:
+     do not resurrect the project screen over home/search */
+  if (!currentProject || String(currentProject.id) !== String(pid)) return;
   currentProject = proj; tasks = tk.tasks;
   if (isGuest()) { agents = proj.members; me.guest_role = proj.my_role; }
   /* board is best-effort so the rest of the project still works
@@ -786,6 +792,7 @@ async function refreshProject(full) {
   let boardOk = true;
   if (canvasBusy()) boardOk = false; /* never swap items mid-drag/pinch */
   else try { await fetchBoard(); } catch (e) { boardOk = false; }
+  if (!currentProject || String(currentProject.id) !== String(pid)) return;
   $("crumbs").textContent = proj.name;
   $("top-action").textContent = "+ Задача";
   $("top-action").classList.toggle("hidden", !canWrite());
@@ -969,6 +976,138 @@ function fileGlyph(ext) {
   if (["APK", "EXE", "DMG"].includes(ext)) return "⬢";
   return "▧";
 }
+
+/* ---------- file previews ----------
+   Image and text previews come from GET /files/<id>/preview with the
+   key in the header, never in the URL. Image bytes become an object
+   URL kept in a small cache and revoked on eviction and logout. */
+const MAX_IMAGE_PREVIEW_BYTES = 12 * 1024 * 1024;
+const previewCache = new Map();   /* fileId -> {kind,url,text,truncated} */
+const previewPending = new Map(); /* fileId -> Promise */
+let previewQueue = [], previewActive = 0;
+function filePreviewKind(f) {
+  if (!f) return "other";
+  if (f.preview_kind) return f.preview_kind;
+  const ext = fileExt(f.name || "");
+  if (["PNG", "JPG", "JPEG", "GIF", "WEBP", "AVIF", "BMP"].includes(ext))
+    return "image";
+  if (ext === "PDF") return "pdf";
+  if (["TXT", "MD", "MARKDOWN", "JSON", "CSV", "LOG", "PY", "JS", "TS",
+       "CSS", "HTML", "XML", "YML", "YAML", "TOML", "INI", "SH", "SQL"]
+      .includes(ext)) return "text";
+  return "other";
+}
+function previewTextLines(text, variant) {
+  const lines = String(text || "").split("\n");
+  const max = variant === "detail" ? lines.length
+    : variant === "board" ? 4 : 7;
+  return lines.slice(0, max).join("\n").trimEnd();
+}
+function fileTileHtml(f, variant) {
+  const ext = fileExt(f.name || "");
+  const cls = variant === "detail" ? "file-detail-tile" : "file-tile";
+  return `<div class="${cls}"><span class="file-glyph">${fileGlyph(ext)}</span>
+    <span class="file-ext">${esc(ext)}</span></div>`;
+}
+function previewHtml(f, variant) {
+  const kind = filePreviewKind(f);
+  const cached = previewCache.get(String(f.id));
+  if (kind === "image" && Number(f.size || 0) <= MAX_IMAGE_PREVIEW_BYTES) {
+    return `<div class="file-preview file-preview-img pv-${variant}"
+      data-preview-file="${f.id}" data-preview-variant="${variant}"
+      data-preview-name="${esc(f.name || "")}">${
+      cached && cached.url
+        ? `<img src="${cached.url}" alt="${esc(f.name || "")}">`
+        : `<span class="file-glyph pv-placeholder">▦</span>`}</div>`;
+  }
+  if (kind === "text") {
+    return `<pre class="file-preview file-preview-text pv-${variant}"
+      data-preview-file="${f.id}" data-preview-variant="${variant}">${
+      cached && cached.text !== undefined
+        ? esc(previewTextLines(cached.text, variant))
+        : "Загружаю превью..."}</pre>`;
+  }
+  if (variant === "board") return fileTileHtml(f, variant);
+  const note = kind === "pdf" ? "PDF, превью нет, файл можно скачать"
+    : kind === "image" ? "Картинка большая, превью нет, файл можно скачать"
+    : "Превью для этого типа файла нет, его можно скачать";
+  return `<div class="file-preview file-preview-tile pv-${variant}">
+    ${fileTileHtml(f, variant)}<span class="pv-note">${note}</span></div>`;
+}
+function cachePreview(id, data) {
+  previewCache.set(String(id), data);
+  while (previewCache.size > 40) {
+    const oldest = previewCache.keys().next().value;
+    const old = previewCache.get(oldest);
+    if (old && old.url) URL.revokeObjectURL(old.url);
+    previewCache.delete(oldest);
+  }
+  return data;
+}
+function clearPreviewCache() {
+  previewCache.forEach((d) => { if (d.url) URL.revokeObjectURL(d.url); });
+  previewCache.clear(); previewPending.clear(); previewQueue = [];
+}
+async function fetchPreview(id) {
+  const cached = previewCache.get(String(id));
+  if (cached) return cached;
+  if (previewPending.has(String(id))) return previewPending.get(String(id));
+  const promise = (async () => {
+    const r = await fetch(`${API}/files/${id}/preview`,
+      { headers: { "X-Portal-Key": key } });
+    if (!r.ok) throw new Error("preview " + r.status);
+    const ctype = r.headers.get("Content-Type") || "";
+    if (ctype.startsWith("image/")) {
+      const url = URL.createObjectURL(await r.blob());
+      return cachePreview(id, { kind: "image", url });
+    }
+    const data = await r.json();
+    return cachePreview(id, { kind: data.kind, text: data.text,
+      truncated: !!data.truncated,
+      available: data.preview_available !== false,
+      reason: data.reason || "" });
+  })();
+  previewPending.set(String(id), promise);
+  try { return await promise; }
+  finally { previewPending.delete(String(id)); }
+}
+function applyPreview(el, data) {
+  const variant = el.dataset.previewVariant || "list";
+  if (data.kind === "image" && data.url) {
+    el.innerHTML = `<img src="${data.url}" alt="${esc(el.dataset.previewName || "")}">`;
+  } else if (data.kind === "text" && data.text !== undefined) {
+    el.textContent = previewTextLines(data.text, variant) +
+      (data.truncated && variant === "detail"
+        ? "\n\n... показано начало файла, целиком скачай файл" : "");
+  } else if (el.tagName === "PRE") {
+    el.textContent = "Превью недоступно, файл можно скачать";
+  }
+}
+function pumpPreviewQueue() {
+  while (previewActive < 4 && previewQueue.length) {
+    const el = previewQueue.shift();
+    if (!el.isConnected) continue;
+    previewActive++;
+    fetchPreview(el.dataset.previewFile)
+      .then((data) => { if (el.isConnected) applyPreview(el, data); })
+      .catch(() => {
+        if (el.isConnected && el.tagName === "PRE")
+          el.textContent = "Превью не загрузилось";
+      })
+      .finally(() => { previewActive--; pumpPreviewQueue(); });
+  }
+}
+function hydratePreviews(root) {
+  (root || document)
+    .querySelectorAll("[data-preview-file]:not([data-preview-done])")
+    .forEach((el) => {
+      el.dataset.previewDone = "1";
+      const cached = previewCache.get(String(el.dataset.previewFile));
+      if (cached) applyPreview(el, cached);
+      else previewQueue.push(el);
+    });
+  pumpPreviewQueue();
+}
 function cardInner(item) {
   const ref = item.ref || {};
   const handle = `<div class="card-handle" title="Тяни за ручку">⠿</div>`;
@@ -1002,9 +1141,10 @@ function cardInner(item) {
       <div class="card-foot">${authorChip(item, true)}<span class="card-when">${when(item.created_at)}</span></div>`;
   }
   if (item.type === "file") {
-    const ext = fileExt(ref.name || item.title);
-    return `${handle}<div class="file-tile"><span class="file-glyph">${fileGlyph(ext)}</span>
-        <span class="file-ext">${esc(ext)}</span></div>
+    const f = { id: item.ref_id, name: ref.name || item.title,
+      size: ref.size, preview_kind: ref.preview_kind,
+      content_type: ref.content_type };
+    return `${handle}${previewHtml(f, "board")}
       <div class="card-title file-name">${esc(ref.name || item.title || "Файл")}</div>
       <div class="card-meta">${fmtSize(ref.size)} · v${ref.version ?? 1} ${isNew}</div>
       <div class="card-foot">${authorChip(item)}<span class="card-when">${when(ref.created_at || item.created_at)}</span></div>`;
@@ -1061,6 +1201,7 @@ function renderCanvas() {
   $("board-count").textContent = boardItems.length
     ? `карточек: ${boardItems.length}` : "";
   applyView();
+  hydratePreviews(world);
 }
 
 /* ----- canvas gestures: pan, pinch, wheel, card drag ----- */
@@ -1275,6 +1416,45 @@ function detailMeta(item) {
   return `<div class="detail-meta">${miniAvatar(item.created_by, name)}
     <span>оставил: <b>${esc(name)}</b> · ${when(item.created_at)}</span></div>`;
 }
+
+function openNoteDetail(note, boardItem) {
+  openModal(note.title || "Заметка", `
+    <div class="note-top">
+      <span class="kind-pill kind-${esc(note.kind || "note")}">${esc(NOTE_KINDS[note.kind] || "Заметка")}</span>
+      ${note.pinned ? '<span class="pin-badge">📌 контекст для агентов</span>' : ""}
+    </div>
+    <pre class="detail-pre">${esc(note.body || "")}</pre>
+    ${boardItem ? detailMeta(boardItem)
+      : note.author_name ? `<div class="detail-meta"><span>автор: <b>${
+          esc(note.author_name)}</b>${note.updated_at
+          ? " · " + when(note.updated_at) : ""}</span></div>` : ""}
+    ${canWrite() ? `<div class="detail-actions">
+      <button id="d-edit" class="primary">Редактировать</button>
+      ${boardItem ? '<button id="d-unpin" class="danger-ghost">Открепить от доски</button>' : ""}
+    </div>` : ""}`, null, { hideOk: true, cancelLabel: "Закрыть" });
+  if (canWrite()) {
+    $("d-edit").onclick = () => { $("modal").classList.add("hidden"); editNote(note); };
+    if (boardItem) $("d-unpin").onclick = async () => {
+      if (await unpinItem(boardItem)) $("modal").classList.add("hidden");
+    };
+  }
+}
+function openFileDetail(f, boardItem) {
+  openModal(f.name || "Файл", `
+    ${previewHtml(f, "detail")}
+    <div class="meta">${fmtSize(f.size)} · версия ${f.version ?? 1}<br>
+      загрузил: ${esc(agentName(f.uploaded_by))} · ${when(f.created_at)}</div>
+    ${boardItem ? detailMeta(boardItem) : ""}
+    <div class="detail-actions">
+      <button id="d-download" class="primary">Скачать</button>
+      ${boardItem && canWrite() ? '<button id="d-unpin" class="danger-ghost">Открепить от доски</button>' : ""}
+    </div>`, null, { hideOk: true, cancelLabel: "Закрыть" });
+  hydratePreviews($("modal-body"));
+  $("d-download").onclick = () => downloadFile(f.id, f.name || "file");
+  if (boardItem && canWrite()) $("d-unpin").onclick = async () => {
+    if (await unpinItem(boardItem)) $("modal").classList.add("hidden");
+  };
+}
 function openCardDetail(item) {
   const ref = item.ref || {};
   if (item.type === "task") {
@@ -1288,41 +1468,14 @@ function openCardDetail(item) {
   }
   if (item.type === "note") {
     const note = notes.find((n) => String(n.id) === String(item.ref_id)) || ref;
-    openModal(note.title || "Заметка", `
-      <div class="note-top">
-        <span class="kind-pill kind-${esc(note.kind || "note")}">${esc(NOTE_KINDS[note.kind] || "Заметка")}</span>
-        ${note.pinned ? '<span class="pin-badge">📌 контекст для агентов</span>' : ""}
-      </div>
-      <pre class="detail-pre">${esc(note.body || "")}</pre>
-      ${detailMeta(item)}
-      ${canWrite() ? `<div class="detail-actions">
-        <button id="d-edit" class="primary">Редактировать</button>
-        <button id="d-unpin" class="danger-ghost">Открепить от доски</button>
-      </div>` : ""}`, null, { hideOk: true, cancelLabel: "Закрыть" });
-    if (canWrite()) {
-      $("d-edit").onclick = () => { $("modal").classList.add("hidden"); editNote(note); };
-      $("d-unpin").onclick = async () => {
-        if (await unpinItem(item)) $("modal").classList.add("hidden");
-      };
-    }
+    openNoteDetail(note, item);
     return;
   }
   if (item.type === "file") {
-    const ext = fileExt(ref.name || item.title);
-    openModal(ref.name || "Файл", `
-      <div class="file-detail-tile"><span class="file-glyph">${fileGlyph(ext)}</span>
-        <span class="file-ext">${esc(ext)}</span></div>
-      <div class="meta">${fmtSize(ref.size)} · версия ${ref.version ?? 1}<br>
-        загрузил: ${esc(agentName(ref.uploaded_by))} · ${when(ref.created_at)}</div>
-      ${detailMeta(item)}
-      <div class="detail-actions">
-        <button id="d-download" class="primary">Скачать</button>
-        ${canWrite() ? '<button id="d-unpin" class="danger-ghost">Открепить от доски</button>' : ""}
-      </div>`, null, { hideOk: true, cancelLabel: "Закрыть" });
-    $("d-download").onclick = () => downloadFile(item.ref_id, ref.name || "file");
-    if (canWrite()) $("d-unpin").onclick = async () => {
-      if (await unpinItem(item)) $("modal").classList.add("hidden");
-    };
+    openFileDetail({ id: item.ref_id, name: ref.name, size: ref.size,
+      version: ref.version, content_type: ref.content_type,
+      preview_kind: ref.preview_kind, uploaded_by: ref.uploaded_by,
+      created_at: ref.created_at }, item);
     return;
   }
   if (item.type === "folder") {
@@ -1706,24 +1859,36 @@ async function downloadFile(id, name) {
   const url = URL.createObjectURL(await r.blob());
   const a = document.createElement("a");
   a.href = url; a.download = name; a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+let currentFiles = [];
 async function renderFiles() {
   if (!currentProject) return;
   const r = await api(`/projects/${currentProject.id}/files`);
+  currentFiles = r.files;
   $("files-empty").classList.toggle("hidden", r.files.length > 0);
   $("file-grid").innerHTML = r.files.map((f) => `
-    <div class="card"><div class="body">
+    <div class="card file-card">
+      <button class="file-preview-open" data-open-file="${f.id}"
+        aria-label="Открыть ${esc(f.name)}">${previewHtml(f, "list")}</button>
+      <div class="body">
       <div class="name">${esc(f.name)} <span class="muted">v${f.version}</span></div>
-      <div class="desc">${(f.size / 1024).toFixed(1)} KB, ${esc(agentName(f.uploaded_by))},
+      <div class="desc">${fmtSize(f.size)}, ${esc(agentName(f.uploaded_by))},
         ${when(f.created_at)}<br>sha256 ${esc(f.sha256.slice(0, 12))}...</div>
       <div class="file-actions">
+      <button data-open-file="${f.id}">Открыть</button>
       <button data-download="${f.id}" data-name="${esc(f.name)}">Скачать</button>
       ${canWrite() ? `<button data-pin-file="${f.id}">${
         onBoard("file", f.id) ? "На доске ✓" : "На доску"}</button>
       <button data-delete-file="${f.id}">Удалить</button>` : ""}
       </div>
     </div></div>`).join("");
+  hydratePreviews($("file-grid"));
+  document.querySelectorAll("[data-open-file]").forEach((b) =>
+    b.onclick = () => {
+      const f = currentFiles.find((x) => String(x.id) === b.dataset.openFile);
+      if (f) openFileDetail(f, onBoard("file", f.id) || null);
+    });
   document.querySelectorAll("[data-download]").forEach((b) =>
     b.onclick = () => downloadFile(b.dataset.download, b.dataset.name));
   document.querySelectorAll("[data-pin-file]").forEach((b) =>
@@ -2028,6 +2193,147 @@ $("member-add-btn").onclick = async () => {
     await refreshProject(false);
   } catch (e) { toast(e.message); }
 };
+
+/* ---------- search ----------
+   Home searches every accessible project, project search only the open
+   one. The backend scopes results to membership, guests stay inside
+   their invited project. Tap opens the entity itself. */
+const SEARCH_TYPE_LABELS = { task: "Задача", note: "Заметка",
+  file: "Файл", board: "Карточка доски" };
+const SEARCH_TYPE_ICONS = { task: "✓", note: "✎", file: "▧", board: "▦" };
+let searchSeq = { home: 0, project: 0 };
+let searchTimers = { home: null, project: null };
+let searchResults = { home: [], project: [] };
+function searchResultHtml(r, idx, scope) {
+  const thumb = r.type === "file" && filePreviewKind(r) === "image"
+    && Number(r.size || 0) <= MAX_IMAGE_PREVIEW_BYTES
+    ? `<span class="search-thumb" data-preview-file="${r.id}"
+         data-preview-variant="search" data-preview-name="${esc(r.name || "")}">
+         <span class="file-glyph pv-placeholder">▦</span></span>`
+    : `<span class="search-ico-badge search-ico-${r.type}">${
+        SEARCH_TYPE_ICONS[r.type] || "⌕"}</span>`;
+  const meta = [SEARCH_TYPE_LABELS[r.type] || r.type,
+    scope === "home" ? r.project_name : null,
+    r.type === "task" && r.status
+      ? (STATUSES.find(([s]) => s === r.status) || [])[1] : null,
+    r.type === "note" && r.kind ? NOTE_KINDS[r.kind] : null,
+    r.type === "board" && r.board_type ? TYPE_LABELS[r.board_type] : null,
+    r.type === "file" ? fmtSize(r.size) : null,
+    when(r.updated_at)].filter(Boolean).join(" · ");
+  return `<button class="search-result" data-search-scope="${scope}"
+      data-search-idx="${idx}">
+    ${thumb}
+    <span class="search-result-main">
+      <span class="search-result-title">${esc(r.title)}</span>
+      ${r.snippet ? `<span class="search-result-snippet">${esc(r.snippet)}</span>` : ""}
+      <span class="search-result-meta">${esc(meta)}</span>
+    </span>
+    <span class="search-result-arrow">›</span>
+  </button>`;
+}
+function renderSearchState(scope, html) {
+  const box = $(scope + "-search-results");
+  box.innerHTML = html;
+  box.classList.toggle("hidden", !html);
+  hydratePreviews(box);
+  box.querySelectorAll("[data-search-idx]").forEach((b) =>
+    b.onclick = () => openSearchResult(
+      searchResults[scope][Number(b.dataset.searchIdx)]));
+}
+async function runSearch(scope) {
+  const input = $(scope + "-search");
+  const q = input.value.trim();
+  $(scope + "-search-clear").classList.toggle("hidden", !input.value);
+  const seq = ++searchSeq[scope];
+  if (!q) { searchResults[scope] = []; renderSearchState(scope, ""); return; }
+  if (q.length < 2) {
+    renderSearchState(scope,
+      '<div class="search-note">Введи хотя бы 2 символа</div>');
+    return;
+  }
+  renderSearchState(scope, '<div class="search-note">Ищу...</div>');
+  try {
+    const params = new URLSearchParams({ q, limit: "50" });
+    if (scope === "project" && currentProject)
+      params.set("project_id", currentProject.id);
+    const r = await api("/search?" + params.toString());
+    if (seq !== searchSeq[scope]) return; /* a newer query won */
+    searchResults[scope] = r.results || [];
+    if (!searchResults[scope].length) {
+      renderSearchState(scope,
+        `<div class="search-note">Ничего не нашлось по запросу «${esc(q)}»${
+          scope === "project" ? " в этом проекте" : ""}. ` +
+        "Проверь слово или попробуй короче.</div>");
+      return;
+    }
+    renderSearchState(scope,
+      `<div class="search-count">Нашлось: ${searchResults[scope].length}</div>` +
+      searchResults[scope].map((res, i) =>
+        searchResultHtml(res, i, scope)).join(""));
+  } catch (e) {
+    if (seq !== searchSeq[scope]) return;
+    renderSearchState(scope,
+      `<div class="search-note">Поиск не сработал: ${esc(e.message)}</div>`);
+  }
+}
+function setupSearch(scope) {
+  const input = $(scope + "-search");
+  if (!input) return;
+  input.addEventListener("input", () => {
+    $(scope + "-search-clear").classList.toggle("hidden", !input.value);
+    clearTimeout(searchTimers[scope]);
+    searchTimers[scope] = setTimeout(() => runSearch(scope), 300);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { clearTimeout(searchTimers[scope]); runSearch(scope); }
+    if (e.key === "Escape") clearSearch(scope);
+  });
+  $(scope + "-search-clear").onclick = () => { clearSearch(scope); input.focus(); };
+}
+function clearSearch(scope) {
+  const input = $(scope + "-search");
+  if (input) input.value = "";
+  searchSeq[scope]++;
+  searchResults[scope] = [];
+  renderSearchState(scope, "");
+  const clear = $(scope + "-search-clear");
+  if (clear) clear.classList.add("hidden");
+}
+async function openSearchResult(r) {
+  if (!r) return;
+  try {
+    if (!currentProject || String(currentProject.id) !== String(r.project_id))
+      await openProject(r.project_id);
+    clearSearch("project");
+    if (r.type === "task") {
+      const t = tasks.find((x) => String(x.id) === String(r.id));
+      if (!t) { toast("Задача не нашлась в проекте, возможно, её удалили"); return; }
+      activateTab("board");
+      showTask(t, true, (onBoard("task", t.id) || {}).id || null);
+    } else if (r.type === "note") {
+      await renderNotes();
+      const n = notes.find((x) => String(x.id) === String(r.id));
+      if (!n) { toast("Заметка не нашлась в проекте, возможно, её удалили"); return; }
+      openNoteDetail(n, onBoard("note", n.id) || null);
+    } else if (r.type === "file") {
+      openFileDetail({ id: r.id, name: r.name || r.title, size: r.size,
+        version: r.version, content_type: r.content_type,
+        preview_kind: r.preview_kind, uploaded_by: r.uploaded_by,
+        created_at: r.updated_at }, onBoard("file", r.id) || null);
+    } else if (r.type === "board") {
+      activateTab("board");
+      setBoardMode("canvas");
+      const item = boardItemById(r.id);
+      if (!item) { toast("Карточка не нашлась на доске, возможно, её открепили"); return; }
+      requestAnimationFrame(() => centerOnItem(item));
+    }
+  } catch (e) {
+    toast(e.status === 403
+      ? "Нет доступа к этому проекту" : "Не открылось: " + e.message);
+  }
+}
+setupSearch("home");
+setupSearch("project");
 
 async function renderActivity() {
   try {
