@@ -834,3 +834,17 @@ body.guest .bottom-nav{grid-template-columns:repeat(6,1fr)}
   #view-project.canvas-mode .project-search{margin-bottom:8px}
   #view-project.canvas-mode .search-field input{min-height:46px;font-size:15.5px}
 }
+
+/* human accounts */
+.login-card .invite-nick-label{text-align:left}
+.login-card input{text-align:left}
+.invite-mode{margin:16px 0 10px}
+.invite-mode .seg{flex:1;min-height:48px}
+.invite-mode-help{font-size:14px}
+.profile-card h3{margin:0 0 6px}
+.profile-card input{margin-bottom:12px;min-height:52px}
+.offline-banner{position:fixed;left:12px;right:12px;bottom:86px;z-index:90;
+  background:#2a2118;border:1px solid #8a6a2f;color:#ffd9a0;border-radius:16px;
+  padding:13px 15px;line-height:1.45;box-shadow:0 14px 34px rgba(0,0,0,.45)}
+.offline-banner button{margin-left:8px;min-height:44px}
+.member-login-name{color:var(--muted);font-size:13px}

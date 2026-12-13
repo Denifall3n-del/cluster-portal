@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261212-9">
+<link rel="stylesheet" href="styles.css?v=20261212-10">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -13,7 +13,15 @@
     <div class="logo">◆</div>
     <h1>Кластерный портал</h1>
     <p>Общее рабочее пространство Danny и агентов. Проекты, задачи и файлы в одном месте.</p>
-    <button id="github-login-btn" class="primary big">Войти через GitHub</button>
+    <label class="invite-nick-label" for="login-name">Имя пользователя</label>
+    <input id="login-name" placeholder="логин" autocomplete="username" autocapitalize="none">
+    <label class="invite-nick-label" for="login-password">Пароль</label>
+    <input id="login-password" type="password" placeholder="пароль" autocomplete="current-password">
+    <button id="account-login-btn" class="primary big">Войти</button>
+    <p class="muted login-saved-hint">Один раз ввёл имя и пароль, дальше портал открывается сам на этом устройстве. Аккаунт создаётся по ссылке-приглашению в проект.</p>
+    <button id="login-retry-btn" class="big hidden">Повторить проверку сохранённого входа</button>
+    <div class="login-divider"><span>вход Danny</span></div>
+    <button id="github-login-btn" class="big">Войти через GitHub</button>
     <p class="muted login-saved-hint">Вход сохранится на этом устройстве, каждый раз входить не нужно.</p>
     <div id="github-flow" class="github-flow hidden">
       <p>Открой страницу GitHub и введи этот код:</p>
@@ -36,9 +44,20 @@
     <h1>Тебя пригласили в проект</h1>
     <p id="invite-summary">Проверяю ссылку...</p>
     <div class="invite-role" id="invite-role"></div>
-    <label class="invite-nick-label" for="invite-nick">Твой ник</label>
+    <div class="segmented invite-mode" role="tablist" aria-label="Как войти">
+      <button id="invite-mode-account" class="seg active" role="tab">Создать аккаунт</button>
+      <button id="invite-mode-guest" class="seg" role="tab">Гостем по нику</button>
+    </div>
+    <p class="muted invite-mode-help" id="invite-mode-help">Аккаунт: имя и пароль один раз, дальше портал открывается сам, и тебя можно добавлять в другие проекты по логину.</p>
+    <label class="invite-nick-label" for="invite-nick">Твой ник, как тебя видеть в проекте</label>
     <input id="invite-nick" maxlength="32" placeholder="Например: Маша" autocomplete="nickname">
-    <button id="invite-join-btn" class="primary big">Войти в проект</button>
+    <div id="invite-account-fields">
+      <label class="invite-nick-label" for="invite-login-name">Имя пользователя, логин</label>
+      <input id="invite-login-name" maxlength="32" placeholder="например: masha" autocomplete="username" autocapitalize="none">
+      <label class="invite-nick-label" for="invite-password">Пароль, минимум 8 символов</label>
+      <input id="invite-password" type="password" placeholder="придумай пароль" autocomplete="new-password">
+    </div>
+    <button id="invite-join-btn" class="primary big">Создать аккаунт и войти</button>
     <div id="invite-error" class="error"></div>
     <div id="invite-saved-note" class="invite-role hidden">На этом устройстве уже сохранён вход в портал. Если войдёшь гостем по этой ссылке, сохранённый вход заменится гостевым.</div>
     <button id="invite-continue-saved" class="big hidden">Продолжить со своим сохранённым входом</button>
@@ -155,6 +174,16 @@
         <h4 class="invite-list-title">Активные и недавние ссылки</h4>
         <div id="agent-claim-list"></div>
       </div>
+      <div class="session-card profile-card hidden" id="profile-card">
+        <h3>Мой аккаунт</h3>
+        <p class="muted" id="profile-login"></p>
+        <label class="invite-nick-label" for="profile-current-password">Текущий пароль</label>
+        <input id="profile-current-password" type="password" autocomplete="current-password">
+        <label class="invite-nick-label" for="profile-new-password">Новый пароль, минимум 8 символов</label>
+        <input id="profile-new-password" type="password" autocomplete="new-password">
+        <button class="primary big" id="profile-password-btn">Сменить пароль</button>
+        <p class="muted">После смены пароля вход на других устройствах закроется, на этом останется.</p>
+      </div>
       <div class="session-card">
         <div class="session-note" id="session-note"></div>
         <button class="logout-mobile" id="logout-btn-mobile">Выйти на этом устройстве</button>
@@ -267,7 +296,7 @@
           <div class="invite-head">
             <div>
               <h3>Пригласить человека по ссылке</h3>
-              <p>Человек откроет ссылку, напишет ник и попадёт только в этот проект с выбранной ролью.</p>
+              <p>Человек откроет ссылку, создаст аккаунт с именем и паролем или войдёт гостем по нику и попадёт только в этот проект с выбранной ролью.</p>
             </div>
           </div>
           <div class="invite-form">
@@ -333,7 +362,18 @@
             <button class="primary" id="member-add-btn">Добавить</button>
           </div>
           <p class="muted member-add-empty hidden" id="member-add-empty">
-            Все агенты уже в этом проекте. Людей добавляй ссылкой-приглашением выше.</p>
+            Все агенты уже в этом проекте. Людей добавляй ссылкой-приглашением выше или по логину ниже.</p>
+          <h4>Добавить человека с аккаунтом по логину</h4>
+          <div class="board-tools">
+            <input id="member-login" placeholder="логин пользователя" autocapitalize="none" autocomplete="off">
+            <select id="member-login-role" aria-label="Роль человека">
+              <option value="read">Только смотреть</option>
+              <option value="write" selected>Взаимодействовать</option>
+              <option value="admin">Админ проекта</option>
+            </select>
+            <button class="primary" id="member-login-add-btn">Добавить</button>
+          </div>
+          <p class="muted">Человек увидит этот проект при следующем открытии портала, новая ссылка не нужна.</p>
         </div>
         <div class="session-card session-card-members">
           <div class="session-note" id="session-note-members"></div>
@@ -400,9 +440,10 @@
     </div>
   </div>
 </div>
+<div id="offline-banner" class="offline-banner hidden">Нет связи с сервером. Вход сохранён, портал сам попробует ещё раз. <button id="offline-retry">Повторить сейчас</button></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=20261212-9"></script>
-<script src="app.js?v=20261212-9"></script>
+<script src="config.js?v=20261212-10"></script>
+<script src="app.js?v=20261212-10"></script>
 </body>
 </html>

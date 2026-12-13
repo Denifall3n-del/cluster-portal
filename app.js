@@ -41,6 +41,13 @@ let inviteToken = new URLSearchParams(location.search).get("invite") || "";
 let agentClaimToken = new URLSearchParams(location.search).get("agent_claim") || "";
 const CLAIMABLE_AGENT_IDS = ["elektronik", "claude-code", "codex"];
 const isGuest = () => !!(me && me.is_guest);
+const isAccount = () => !!(me && me.is_account);
+function savedLoginName() {
+  try { return localStorage.getItem("portal_login") || ""; } catch (e) { return ""; }
+}
+function saveLoginName(v) {
+  try { localStorage.setItem("portal_login", v || ""); } catch (e) {}
+}
 const canWrite = () => !!(currentProject && currentProject.my_role !== "read");
 const ROLE_LABELS = { read: "Только смотреть", write: "Взаимодействовать",
   admin: "Админ проекта" };
@@ -145,6 +152,13 @@ const agentName = (id) => {
   return (pool.find((a) => a.id === id) || {}).name || id || "-";
 };
 
+const ACCOUNT_ERRORS = {
+  invalid_login_or_password: "Неверное имя пользователя или пароль.",
+  login_taken: "Это имя пользователя уже занято. Придумай другое.",
+  login_invalid: "Логин: 3-32 символа, латиница, цифры, точка, дефис и подчёркивание, начинается с буквы или цифры.",
+  password_too_short: "Пароль должен быть минимум 8 символов.",
+  user_not_found: "Пользователя с таким логином нет. Проверь логин или отправь человеку ссылку-приглашение.",
+};
 const INVITE_ERRORS = {
   invite_not_found: "Ссылка не найдена. Проверь, что скопировал её целиком.",
   invite_revoked: "Эта ссылка отозвана владельцем проекта.",
@@ -206,35 +220,66 @@ $("invite-continue-saved").onclick = () => {
   $("invite-login").classList.add("hidden");
   boot();
 };
+let inviteMode = "account";
+function setInviteMode(mode) {
+  inviteMode = mode;
+  $("invite-mode-account").classList.toggle("active", mode === "account");
+  $("invite-mode-guest").classList.toggle("active", mode === "guest");
+  $("invite-account-fields").classList.toggle("hidden", mode !== "account");
+  $("invite-mode-help").textContent = mode === "account"
+    ? "Аккаунт: имя и пароль один раз, дальше портал открывается сам, и тебя можно добавлять в другие проекты по логину."
+    : "Гость по нику: быстрый вход только в этот проект. Очистишь браузер, вход потеряется, нужна будет новая ссылка.";
+  $("invite-join-btn").textContent = mode === "account"
+    ? "Создать аккаунт и войти" : "Войти гостем в проект";
+}
+$("invite-mode-account").onclick = () => setInviteMode("account");
+$("invite-mode-guest").onclick = () => setInviteMode("guest");
 $("invite-join-btn").onclick = async () => {
   const nick = $("invite-nick").value.trim();
   if (nick.length < 2) {
     $("invite-error").textContent = INVITE_ERRORS["nick must be 2 to 32 characters"];
     return;
   }
+  const login = $("invite-login-name").value.trim().toLowerCase();
+  const password = $("invite-password").value;
+  if (inviteMode === "account") {
+    if (!/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(login)) {
+      $("invite-error").textContent = ACCOUNT_ERRORS.login_invalid; return;
+    }
+    if (password.length < 8) {
+      $("invite-error").textContent = ACCOUNT_ERRORS.password_too_short; return;
+    }
+  }
   $("invite-join-btn").disabled = true;
   $("invite-error").textContent = "";
   try {
-    const resp = await fetch(API + "/invites/" + encodeURIComponent(inviteToken) + "/join", {
+    const path = inviteMode === "account" ? "/register" : "/join";
+    const payload = inviteMode === "account"
+      ? { login, password, nick } : { nick };
+    const resp = await fetch(API + "/invites/" + encodeURIComponent(inviteToken) + path, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nick }),
+      body: JSON.stringify(payload),
     });
     const r = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(r.error || resp.status);
     key = r.session_token; keyRestored = false;
     saveKey(key);
+    if (inviteMode === "account") saveLoginName(login);
     inviteToken = "";
     history.replaceState(null, "", location.pathname);
     $("invite-login").classList.add("hidden");
     await boot();
+    if (r.project_id) await openProject(r.project_id);
   } catch (e) {
-    $("invite-error").textContent = INVITE_ERRORS[e.message] || ("Не получилось войти: " + e.message);
+    $("invite-error").textContent = ACCOUNT_ERRORS[e.message] ||
+      INVITE_ERRORS[e.message] || ("Не получилось войти: " + e.message);
     $("invite-join-btn").disabled = false;
   }
 };
-$("invite-nick").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") $("invite-join-btn").click();
-});
+["invite-nick", "invite-login-name", "invite-password"].forEach((id) =>
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("invite-join-btn").click();
+  }));
 
 
 const AGENT_CLAIM_ERRORS = {
@@ -431,6 +476,28 @@ function setupGuestNav() {
     else activateTab(target);
   });
 }
+function setupAccountNav() {
+  const nav = document.querySelector(".bottom-nav");
+  nav.innerHTML = [
+    ["home", "⌂", "Главная"], ["projects", "▦", "Проекты"],
+    ["activity", "≡", "Активность"], ["agents", "◎", "Профиль"],
+  ].map(([name, ico, label]) =>
+    `<button data-nav="${name}" class="bnav${name === "home" ? " active" : ""}">
+       <span class="bnav-ico">${ico}</span><span>${label}</span></button>`).join("");
+  nav.querySelectorAll("[data-nav]").forEach((b) => b.onclick = () => {
+    const target = b.dataset.nav;
+    if (target === "home") goHome(false);
+    else if (target === "projects") {
+      if (currentProject) showScreen("project"); else goHome(true);
+    } else {
+      currentProject = null; selectedTask = null; closeSheet();
+      $("task-detail").classList.add("hidden");
+      showScreen(target);
+      $("crumbs").textContent = target === "agents" ? "Профиль" : "Активность";
+      refreshAll();
+    }
+  });
+}
 function activateTab(name) {
   document.querySelectorAll(".tab").forEach((t) =>
     t.classList.toggle("active", t.dataset.tab === name));
@@ -475,7 +542,8 @@ async function boot() {
         ? "Сессия закончилась, войди ещё раз. Вход снова сохранится на этом устройстве."
         : "Ключ не подошёл: " + e.message);
     } else {
-      showLogin("Не получилось проверить сохранённый вход, сервер недоступен. Попробуй обновить страницу.");
+      showLogin("Не получилось проверить сохранённый вход, сервер недоступен. Вход на устройстве не стёрт, нажми повтор или обнови страницу позже.");
+      $("login-retry-btn").classList.remove("hidden");
     }
     return;
   }
@@ -485,9 +553,17 @@ async function boot() {
   $("agent-claim-login").classList.add("hidden");
   $("app").classList.remove("hidden");
   document.body.classList.toggle("guest", isGuest());
+  document.body.classList.toggle("account", isAccount());
   if (isGuest()) setupGuestNav();
+  if (isAccount()) setupAccountNav();
   $("me-label").textContent = me.name + (me.is_admin ? ", admin"
-    : isGuest() ? ", " + (ROLE_LABELS[me.guest_role] || me.guest_role) : "");
+    : isGuest() ? ", " + (ROLE_LABELS[me.guest_role] || me.guest_role)
+    : isAccount() ? ", @" + (me.login || "") : "");
+  $("profile-card").classList.toggle("hidden", !isAccount());
+  if (isAccount())
+    $("profile-login").textContent =
+      "Логин: @" + (me.login || "") + ". Вход сохранён на этом устройстве.";
+  $("new-project-btn").classList.toggle("hidden", isGuest() || isAccount());
   $("me-avatar").innerHTML = avatar({ id: me.id, name: me.name, online: true });
   $("greeting").textContent = "Привет, " + me.name;
   renderSessionNote();
@@ -503,7 +579,57 @@ function showLogin(err) {
   $("agent-claim-login").classList.add("hidden");
   $("login").classList.remove("hidden");
   $("login-error").textContent = err || "";
+  $("login-retry-btn").classList.add("hidden");
+  if (!$("login-name").value) $("login-name").value = savedLoginName();
 }
+$("login-retry-btn").onclick = () => boot();
+$("account-login-btn").onclick = async () => {
+  const login = $("login-name").value.trim().toLowerCase();
+  const password = $("login-password").value;
+  if (!login || !password) {
+    $("login-error").textContent = "Введи имя пользователя и пароль.";
+    return;
+  }
+  $("account-login-btn").disabled = true;
+  $("login-error").textContent = "";
+  try {
+    const resp = await fetch(API + "/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ login, password }),
+    });
+    const r = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(r.error || resp.status);
+    key = r.session_token; keyRestored = false;
+    saveKey(key); saveLoginName(login);
+    $("login-password").value = "";
+    screen = "home"; currentProject = null;
+    await boot();
+  } catch (e) {
+    $("login-error").textContent = ACCOUNT_ERRORS[e.message] ||
+      (e.status === 429 ? "Слишком много попыток входа, подожди немного."
+        : "Не получилось войти, сервер недоступен или данные неверны.");
+  } finally {
+    $("account-login-btn").disabled = false;
+  }
+};
+["login-name", "login-password"].forEach((id) =>
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("account-login-btn").click();
+  }));
+$("profile-password-btn").onclick = async () => {
+  const current = $("profile-current-password").value;
+  const next = $("profile-new-password").value;
+  if (next.length < 8) { toast(ACCOUNT_ERRORS.password_too_short); return; }
+  try {
+    await api("/auth/password", { method: "POST",
+      body: { current_password: current, new_password: next } });
+    $("profile-current-password").value = "";
+    $("profile-new-password").value = "";
+    toast("Пароль изменён. Вход на других устройствах закрыт, здесь остался.");
+  } catch (e) {
+    toast(ACCOUNT_ERRORS[e.message] || e.message);
+  }
+};
 $("login-btn").onclick = () => {
   key = $("login-key").value.trim(); keyRestored = false;
   boot();
@@ -594,8 +720,26 @@ $("github-login-btn").onclick = async () => {
 };
 $("github-cancel").onclick = () => { ghStop(); showLogin(); };
 
+function setOffline(on) {
+  const b = $("offline-banner");
+  if (b) b.classList.toggle("hidden", !on);
+}
+$("offline-retry").onclick = () => refreshAll();
+window.addEventListener("online", () => refreshAll());
+window.addEventListener("offline", () => setOffline(true));
 async function refreshAll() {
   try {
+    if (isAccount()) {
+      const pr = await api("/projects");
+      projects = pr.projects; agents = [];
+      setOffline(false);
+      renderSidebar(); renderPresence();
+      if (currentProject) await refreshProject(false);
+      else if (screen === "agents") { showScreen("agents"); }
+      else if (screen === "activity") { showScreen("activity"); renderActivity(); }
+      else { renderHome(); renderActivity(); }
+      return;
+    }
     if (isGuest()) {
       const pr = await api("/projects");
       projects = pr.projects;
@@ -605,6 +749,7 @@ async function refreshAll() {
     }
     const [ag, pr] = await Promise.all([api("/agents"), api("/projects")]);
     agents = ag.agents; projects = pr.projects;
+    setOffline(false);
     renderSidebar(); renderPresence(); renderAgents(); renderAgentClaims();
     if (currentProject) await refreshProject(false);
     else if (screen === "agents") { showScreen("agents"); renderActivity(); }
@@ -619,7 +764,8 @@ async function refreshAll() {
       toast("Доступ к проекту закрыт, тебя убрали из участников");
       showScreen("home"); renderHome();
     }
-    /* other polling errors are best-effort */
+    /* network trouble: keep the saved login, polling retries by itself */
+    if (!e.status) setOffline(true);
   }
 }
 function renderPresence() {
@@ -713,6 +859,10 @@ function renderSidebar() {
 function renderHome() {
   $("crumbs").textContent = "Главная";
   $("top-action").textContent = "+ Проект";
+  $("top-action").classList.toggle("hidden", isAccount() || isGuest());
+  document.querySelectorAll(".section-head")[0].classList
+    .toggle("hidden", isAccount());
+  $("agents-strip").classList.toggle("hidden", isAccount());
   showScreen("home");
   $("home-empty").classList.toggle("hidden", projects.length > 0);
   $("project-grid").innerHTML = projects.map((p) => `
@@ -2042,7 +2192,8 @@ function renderMembers() {
       const soleAdmin = m.role === "admin" && admins <= 1;
       const protectedMember = m.is_owner || soleAdmin;
       const kindLabel = m.is_owner ? "владелец портала"
-        : m.is_guest ? "человек по приглашению"
+        : m.is_guest ? "гость по приглашению"
+        : m.is_account ? "человек, логин @" + (m.login || "")
         : m.kind === "human" ? "человек" : "агент";
       return `
       <div class="member-row">${avatar(m)}
@@ -2192,6 +2343,21 @@ $("member-add-btn").onclick = async () => {
     await fetchAvailableAgents();
     await refreshProject(false);
   } catch (e) { toast(e.message); }
+};
+
+$("member-login-add-btn").onclick = async () => {
+  const login = $("member-login").value.trim().toLowerCase();
+  if (!login) { toast("Введи логин пользователя"); return; }
+  try {
+    await api(`/projects/${currentProject.id}/members`, { method: "POST",
+      body: { login, role: $("member-login-role").value } });
+    $("member-login").value = "";
+    toast("Человек @" + login + " добавлен, проект появится у него при следующем открытии");
+    membersSignature = "";
+    await refreshProject(false);
+  } catch (e) {
+    toast(ACCOUNT_ERRORS[e.message] || e.message);
+  }
 };
 
 /* ---------- search ----------
@@ -2461,6 +2627,7 @@ function newProject() {
 }
 $("new-project-btn").onclick = newProject;
 $("top-action").onclick = () => {
+  if ((isGuest() || isAccount()) && !currentProject) return;
   if (isGuest() && !canWrite()) return;
   if (currentProject) {
     document.querySelector('[data-tab="board"]').click();
