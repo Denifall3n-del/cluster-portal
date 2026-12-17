@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261216-12">
+<link rel="stylesheet" href="styles.css?v=20261216-14">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -199,50 +199,71 @@
     </section>
 
     <section id="view-project" class="view hidden">
-      <button class="back-btn" id="back-btn">‹ Все проекты</button>
-      <div class="proj-head">
+      <div class="proj-topbar">
+        <button class="back-btn" id="back-btn" aria-label="Все проекты">‹</button>
         <div class="proj-head-text">
-          <h2 id="proj-title"></h2>
+          <div class="proj-title-row">
+            <h2 id="proj-title"></h2>
+            <button id="rename-project-btn" class="rename-project-btn hidden"
+              type="button" title="Переименовать проект"
+              aria-label="Переименовать проект">✎</button>
+          </div>
           <p id="proj-desc" class="muted"></p>
         </div>
-        <div id="proj-members" class="presence"></div>
-      </div>
-      <div id="pinned-context" class="pinned-context hidden"></div>
-      <details class="chat-hint">
-        <summary>Как попросить агента в чате</summary>
-        <p>В чате Codex, Claude или GPT с подключённым порталом просто напиши:
-        «Возьми в портале задачу X и сделай её сам: зафиксируй ход, файл
-        результата и заметку в проекте, поставь review». Или: «Создай в
-        кластере задачу и сразу начни её». Агент сам возьмёт claim,
-        выполнит работу и запишет всё внутрь проекта.</p>
-      </details>
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="board">Доска</button>
-        <button class="tab" data-tab="files">Файлы</button>
-        <button class="tab" data-tab="notes">Заметки</button>
-        <button class="tab" data-tab="members">Участники</button>
-        <button class="tab" data-tab="activity">Активность</button>
-      </div>
-            <div class="search-box project-search" id="project-search-box">
-        <div class="search-field">
-          <span class="search-ico" aria-hidden="true">⌕</span>
-          <input id="project-search" type="search" autocomplete="off"
-            enterkeyhint="search" aria-label="Поиск в этом проекте"
-            placeholder="Поиск в этом проекте">
-          <button id="project-search-clear" class="search-clear hidden"
-            aria-label="Очистить поиск">×</button>
+        <div class="search-box project-search" id="project-search-box">
+          <div class="search-field">
+            <span class="search-ico" aria-hidden="true">⌕</span>
+            <input id="project-search" type="search" autocomplete="off"
+              enterkeyhint="search" aria-label="Поиск в этом проекте"
+              placeholder="Поиск в проекте">
+            <button id="project-search-clear" class="search-clear hidden"
+              aria-label="Очистить поиск">×</button>
+          </div>
+          <div id="project-search-results"
+            class="search-results search-results-overlay hidden"></div>
         </div>
-        <div id="project-search-results"
-          class="search-results search-results-overlay hidden"></div>
+        <div id="proj-members" class="presence proj-online"
+          aria-label="Участники проекта и кто сейчас в сети"></div>
+        <div class="proj-top-actions">
+          <button id="toggle-proj-head" class="proj-tool-btn" type="button"
+            aria-expanded="true" title="Свернуть шапку над канвасом">
+            <span class="proj-tool-ico" aria-hidden="true">▴</span><span class="proj-tool-label">Шапка</span>
+          </button>
+          <button id="toggle-activity" class="proj-tool-btn" type="button"
+            aria-expanded="true" title="Скрыть активность справа">
+            <span class="proj-tool-ico" aria-hidden="true">≡</span><span class="proj-tool-label">Активность</span>
+          </button>
+          <button id="proj-new-task" class="primary proj-new-task" type="button">+ Задача</button>
+        </div>
       </div>
-      <div id="tab-board" class="tabpane">
-        <div class="board-toolbar">
+      <div id="proj-head-extra" class="proj-head-extra">
+        <div id="pinned-context" class="pinned-context hidden"></div>
+        <details class="chat-hint">
+          <summary>Как попросить агента в чате</summary>
+          <p>В чате Codex, Claude или GPT с подключённым порталом просто напиши:
+          «Возьми в портале задачу X и сделай её сам: зафиксируй ход, файл
+          результата и заметку в проекте, поставь review». Или: «Создай в
+          кластере задачу и сразу начни её». Агент сам возьмёт claim,
+          выполнит работу и запишет всё внутрь проекта.</p>
+        </details>
+      </div>
+      <div class="tabs-row">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="board">Доска</button>
+          <button class="tab" data-tab="files">Файлы</button>
+          <button class="tab" data-tab="notes">Заметки</button>
+          <button class="tab" data-tab="members">Участники</button>
+          <button class="tab" data-tab="activity">Активность</button>
+        </div>
+        <div class="board-toolbar" id="board-toolbar">
           <div class="segmented" role="tablist" aria-label="Вид доски">
             <button id="mode-canvas" class="seg active" role="tab">Канвас</button>
             <button id="mode-list" class="seg" role="tab">Список</button>
           </div>
           <span class="board-toolbar-hint" id="board-count"></span>
         </div>
+      </div>
+      <div id="tab-board" class="tabpane">
 
         <div id="canvas-wrap" class="canvas-wrap">
           <div id="canvas-world" class="canvas-world"></div>
@@ -268,7 +289,11 @@
             <div id="zoom-label" class="zoom-label">100%</div>
             <button id="zoom-out" aria-label="Отдалить">−</button>
             <button id="zoom-fit" aria-label="Вписать доску в экран" title="Вписать в экран">⤢</button>
+            <button id="canvas-fullscreen" aria-label="Канвас на весь экран"
+              title="Канвас на весь экран">⛶</button>
           </div>
+          <button id="canvas-fullscreen-exit" class="canvas-fullscreen-exit hidden"
+            type="button" aria-label="Выйти из полноэкранного канваса">✕ Выйти</button>
           <div id="add-menu" class="add-menu hidden"></div>
           <button id="fab-add" class="fab-add" aria-label="Добавить на доску">+</button>
         </div>
@@ -465,6 +490,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="config.js?v=20261216-11"></script>
-<script src="app.js?v=20261216-12"></script>
+<script src="app.js?v=20261216-14"></script>
 </body>
 </html>

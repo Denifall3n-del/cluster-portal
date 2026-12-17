@@ -78,6 +78,38 @@ let view = { x: 0, y: 0, k: 1 }, needFit = true;
 let knownBoardIds = null, highlightUntil = new Map();
 let draggingItemId = null, selectedBoardItemId = null;
 let pinnedOpen = false;
+/* Compact project chrome preferences, remembered on this device. */
+const loadUiPref = (name) => {
+  try { return localStorage.getItem(name) === "1"; } catch (e) { return false; }
+};
+const saveUiPref = (name, value) => {
+  try { localStorage.setItem(name, value ? "1" : "0"); } catch (e) {}
+};
+let projHeadCollapsed = loadUiPref("portal_proj_head_collapsed");
+let activityHidden = loadUiPref("portal_activity_hidden");
+function applyProjectChrome() {
+  document.body.classList.toggle("proj-head-collapsed", projHeadCollapsed);
+  document.body.classList.toggle("activity-hidden", activityHidden);
+  const headBtn = $("toggle-proj-head");
+  if (headBtn) {
+    headBtn.setAttribute("aria-expanded", String(!projHeadCollapsed));
+    headBtn.title = projHeadCollapsed
+      ? "Развернуть шапку над канвасом" : "Свернуть шапку над канвасом";
+    const ico = headBtn.querySelector(".proj-tool-ico");
+    if (ico) ico.textContent = projHeadCollapsed ? "▾" : "▴";
+    headBtn.classList.toggle("is-off", projHeadCollapsed);
+  }
+  const actBtn = $("toggle-activity");
+  if (actBtn) {
+    actBtn.setAttribute("aria-expanded", String(!activityHidden));
+    actBtn.title = activityHidden
+      ? "Показать активность справа" : "Скрыть активность справа";
+    actBtn.classList.toggle("is-off", activityHidden);
+  }
+  const extra = $("proj-head-extra");
+  if (extra) extra.classList.toggle("hidden", projHeadCollapsed);
+  requestAnimationFrame(() => { if (typeof applyView === "function") applyView(); });
+}
 const boardItemById = (id) => boardItems.find((i) => String(i.id) === String(id));
 const onBoard = (type, refId) => boardItems.find((i) =>
   i.type === type && String(i.ref_id) === String(refId));
@@ -526,6 +558,7 @@ function activateTab(name) {
     t.classList.toggle("active", t.dataset.tab === name));
   ["board", "files", "notes", "members", "activity"].forEach((n) =>
     $("tab-" + n).classList.toggle("hidden", n !== name));
+  $("board-toolbar").classList.toggle("hidden", name !== "board");
   updateProjectLayout();
   if (name === "board" && boardViewMode === "canvas") {
     renderCanvas();
@@ -847,6 +880,7 @@ function renderAgents() {
 }
 function showScreen(name) {
   screen = name;
+  document.body.classList.toggle("project-open", name === "project");
   ["home", "agents", "activity", "project"].forEach((n) =>
     $("view-" + n).classList.toggle("hidden", n !== name));
   document.querySelectorAll("[data-nav]").forEach((b) =>
@@ -879,6 +913,8 @@ document.querySelectorAll("[data-nav]").forEach((b) => b.onclick = () => {
     showScreen(target);
     $("crumbs").textContent = target === "agents" ? "Агенты" : "Активность";
     $("top-action").textContent = "+ Проект";
+    $("top-action").classList.toggle("hidden",
+      isGuest() || (isAccount() && !isGlobalAdmin() && !isOwner()));
     refreshAll();
   }
 });
@@ -947,6 +983,8 @@ async function openProject(id) {
     t.classList.toggle("active", t.dataset.tab === "board"));
   ["board", "files", "notes", "members", "activity"].forEach((name) =>
     $("tab-" + name).classList.toggle("hidden", name !== "board"));
+  $("board-toolbar").classList.remove("hidden");
+  applyProjectChrome();
   updateProjectLayout();
   await refreshProject(true);
   renderSidebar();
@@ -994,14 +1032,18 @@ async function refreshProject(full) {
   if (!currentProject || String(currentProject.id) !== String(pid)) return;
   $("crumbs").textContent = proj.name;
   $("top-action").textContent = "+ Задача";
-  $("top-action").classList.toggle("hidden", !canWrite());
+  /* the project top row carries its own +Задача button */
+  $("top-action").classList.add("hidden");
   document.body.classList.toggle("read-only", !canWrite());
   $("fab-add").classList.toggle("hidden", !canWrite());
   $("back-btn").classList.toggle("hidden", isGuest());
   showScreen("project");
   $("proj-title").textContent = proj.name;
   $("proj-desc").textContent = proj.description || "";
-  $("proj-members").innerHTML = proj.members.map((m) => avatar(m)).join("");
+  $("proj-new-task").classList.toggle("hidden", !canWrite());
+  $("rename-project-btn").classList.toggle("hidden",
+    isGuest() || !(isOwner() || isGlobalAdmin() || proj.my_role === "admin"));
+  renderProjOnline(proj.members || []);
   updateProjectLayout();
   if (!canvasBusy()) { renderBoard(); renderCanvas(); }
   if (boardOk && needFit && boardViewMode === "canvas" &&
@@ -1017,6 +1059,31 @@ async function refreshProject(full) {
     const fresh = tasks.find((t) => t.id === selectedTask.id);
     if (fresh) showTask(fresh, false);
   }
+}
+function renderProjOnline(members) {
+  const box = $("proj-members");
+  if (!box) return;
+  const sorted = [...members].sort((a, b) =>
+    Number(!!b.online) - Number(!!a.online) ||
+    String(a.name || "").localeCompare(String(b.name || ""), "ru"));
+  const onlineCount = sorted.filter((m) => m.online).length;
+  box.innerHTML =
+    `<span class="proj-online-label" title="Кто сейчас в сети в проекте">в сети ${onlineCount}</span>` +
+    sorted.map((m) => {
+      const label = `${m.name || m.id}${m.online ? ", онлайн" : ", офлайн"}${
+        m.current_task ? ": " + m.current_task.title : ""}`;
+      return `<button type="button" class="proj-online-member${m.online ? "" : " is-offline"}"
+        data-online-member="${esc(m.id)}" title="${esc(label)}"
+        aria-label="${esc(label)}">${avatar(m, 26)}</button>`;
+    }).join("");
+  box.querySelectorAll("[data-online-member]").forEach((b) => {
+    b.onclick = () => {
+      const m = sorted.find((x) => String(x.id) === b.dataset.onlineMember);
+      if (!m) return;
+      toast(`${m.name || m.id}: ${m.online ? "онлайн" : "офлайн"}${
+        m.current_task ? ", работает: " + m.current_task.title : ""}`);
+    };
+  });
 }
 function updateProjectLayout() {
   const canvasMode = screen === "project" && boardViewMode === "canvas" &&
@@ -1465,7 +1532,7 @@ function initCanvasGestures() {
   }, { passive: false });
 
   wrap.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".zoom-controls,.fab-add,.add-menu,.canvas-empty-card"))
+    if (e.target.closest(".zoom-controls,.fab-add,.add-menu,.canvas-empty-card,.canvas-fullscreen-exit"))
       return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const p = canvasPoint(e);
@@ -2761,6 +2828,90 @@ $("top-action").onclick = () => {
     addNewToBoard("task");
   } else newProject();
 };
+
+$("toggle-proj-head").onclick = () => {
+  projHeadCollapsed = !projHeadCollapsed;
+  saveUiPref("portal_proj_head_collapsed", projHeadCollapsed);
+  applyProjectChrome();
+};
+$("toggle-activity").onclick = () => {
+  activityHidden = !activityHidden;
+  saveUiPref("portal_activity_hidden", activityHidden);
+  applyProjectChrome();
+};
+$("proj-new-task").onclick = () => {
+  if (!currentProject || !canWrite()) return;
+  document.querySelector('[data-tab="board"]').click();
+  setBoardMode("canvas");
+  addNewToBoard("task");
+};
+applyProjectChrome();
+
+$("rename-project-btn").onclick = () => {
+  if (!currentProject) return;
+  const oldName = currentProject.name || "";
+  openModal("Переименовать проект", `
+    <label>Новое название</label>
+    <input id="m-rename-project" maxlength="120" value="${esc(oldName)}"
+      placeholder="Название проекта">`, async () => {
+    const name = $("m-rename-project").value.trim();
+    if (!name) throw new Error("Название не должно быть пустым");
+    if (name === oldName) return;
+    await api("/projects/" + currentProject.id,
+      { method: "PATCH", body: { name } });
+    currentProject.name = name;
+    $("proj-title").textContent = name;
+    $("crumbs").textContent = name;
+    toast("Проект переименован");
+    await refreshAll();
+  }, { okLabel: "Сохранить" });
+  const input = $("m-rename-project");
+  input.focus(); input.select();
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("modal-ok").click(); }
+  };
+};
+
+/* Canvas fullscreen: native Fullscreen API where available, otherwise a
+   maximal in-page mode. Header and activity are out of the way either
+   way because only the canvas element goes fullscreen. */
+let canvasMaxFallback = false;
+function syncCanvasFullscreenUi() {
+  const active = !!document.fullscreenElement || canvasMaxFallback;
+  document.body.classList.toggle("canvas-fullscreen", active);
+  document.body.classList.toggle("canvas-max-fallback", canvasMaxFallback);
+  $("canvas-fullscreen-exit").classList.toggle("hidden", !active);
+  const btn = $("canvas-fullscreen");
+  btn.title = active ? "Выйти из полноэкранного канваса" : "Канвас на весь экран";
+  btn.setAttribute("aria-label", btn.title);
+  requestAnimationFrame(() => applyView());
+}
+async function toggleCanvasFullscreen() {
+  const wrap = $("canvas-wrap");
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else if (canvasMaxFallback) {
+      canvasMaxFallback = false;
+    } else if (wrap.requestFullscreen) {
+      await wrap.requestFullscreen();
+    } else {
+      canvasMaxFallback = true;
+    }
+  } catch (e) {
+    canvasMaxFallback = !canvasMaxFallback;
+  }
+  syncCanvasFullscreenUi();
+}
+$("canvas-fullscreen").onclick = toggleCanvasFullscreen;
+$("canvas-fullscreen-exit").onclick = toggleCanvasFullscreen;
+document.addEventListener("fullscreenchange", syncCanvasFullscreenUi);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && canvasMaxFallback) {
+    canvasMaxFallback = false;
+    syncCanvasFullscreenUi();
+  }
+});
 
 initCanvasGestures();
 window.addEventListener("resize", () => applyView());
