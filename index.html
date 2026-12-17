@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261212-10">
+<link rel="stylesheet" href="styles.css?v=20261216-11">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -268,6 +268,9 @@
         <div id="board-list-wrap" class="hidden">
           <div class="board-tools">
             <input id="new-task-title" placeholder="Новая задача">
+            <select id="new-task-assignee" aria-label="Исполнитель задачи">
+              <option value="">Без исполнителя</option>
+            </select>
             <button class="primary" id="new-task-btn">+ Задача</button>
           </div>
           <div id="board" class="board"></div>
@@ -398,6 +401,13 @@
       <h3 id="td-title"></h3>
       <p id="td-desc" class="muted"></p>
       <div id="td-meta" class="meta"></div>
+      <div class="td-assign">
+        <label for="td-assignee">Исполнитель, назначение будит агента</label>
+        <select id="td-assignee" aria-label="Исполнитель задачи">
+          <option value="">Без исполнителя</option>
+        </select>
+        <div id="td-wake" class="wake-line muted"></div>
+      </div>
       <div class="td-actions">
         <button id="td-claim" class="primary">Взять задачу</button>
         <button id="td-release">Освободить</button>
@@ -410,6 +420,8 @@
         </select>
       </div>
       <button id="td-unpin" class="unpin-btn hidden">Открепить от доски</button>
+      <div class="side-label">Ход и результат</div>
+      <div id="td-result" class="td-result muted"></div>
       <div class="side-label">Комментарии</div>
       <div id="td-comments"></div>
       <textarea id="td-comment-input" rows="3" placeholder="Комментарий..."></textarea>
@@ -443,7 +455,7 @@
 <div id="offline-banner" class="offline-banner hidden">Нет связи с сервером. Вход сохранён, портал сам попробует ещё раз. <button id="offline-retry">Повторить сейчас</button></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="config.js?v=20261212-10"></script>
-<script src="app.js?v=20261212-10"></script>
+<script src="config.js?v=20261216-11"></script>
+<script src="app.js?v=20261216-11"></script>
 </body>
 </html>

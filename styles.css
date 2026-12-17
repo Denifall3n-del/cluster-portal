@@ -848,3 +848,17 @@ body.guest .bottom-nav{grid-template-columns:repeat(6,1fr)}
   padding:13px 15px;line-height:1.45;box-shadow:0 14px 34px rgba(0,0,0,.45)}
 .offline-banner button{margin-left:8px;min-height:44px}
 .member-login-name{color:var(--muted);font-size:13px}
+
+/* wake events */
+.wake-pill { display:inline-block; padding:1px 7px; border-radius:999px;
+  font-size:11px; line-height:1.5; background:#3a3358; color:#cfc6ff;
+  border:1px solid #554a8a; white-space:nowrap; }
+.wake-pending { background:#4a3a12; color:#ffd98a; border-color:#8a6d2a; }
+.wake-delivered { background:#123a4a; color:#8ad8ff; border-color:#2a6d8a; }
+.wake-claimed { background:#124a2a; color:#8affb0; border-color:#2a8a4d; }
+.wake-done { background:#2a2a33; color:#9a9aa8; border-color:#44444f; }
+.wake-failed, .wake-expired { background:#4a1212; color:#ff9a9a; border-color:#8a2a2a; }
+.td-assign { display:flex; flex-direction:column; gap:6px; margin:10px 0; }
+.td-assign label { font-size:12px; color:var(--muted, #9a9aa8); }
+.wake-line { font-size:12px; }
+#new-task-assignee { max-width:220px; }

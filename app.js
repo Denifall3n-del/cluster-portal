@@ -151,6 +151,27 @@ const agentName = (id) => {
   const pool = [...agents, ...((currentProject && currentProject.members) || [])];
   return (pool.find((a) => a.id === id) || {}).name || id || "-";
 };
+const WAKE_LABELS = {
+  pending: "пробуждение в очереди", delivered: "агент получил пробуждение",
+  claimed: "агент взял задачу", done: "пробуждение закрыто",
+  failed: "пробуждение не удалось", expired: "пробуждение истекло",
+};
+const wakeBadge = (t) => t && t.wake_status
+  ? `<span class="wake-pill wake-${esc(t.wake_status)}" title="Статус пробуждения исполнителя">${esc(WAKE_LABELS[t.wake_status] || t.wake_status)}</span>`
+  : "";
+function assignableMembers() {
+  if (!currentProject) return [];
+  return (currentProject.members || []).filter((m) => m.role !== "read");
+}
+function fillAssigneeSelect(el, selected) {
+  if (!el) return;
+  const cur = selected !== undefined ? selected : el.value;
+  el.innerHTML = '<option value="">Без исполнителя</option>' +
+    assignableMembers().map((m) =>
+      `<option value="${esc(m.id)}">${esc(m.name)}${m.online ? " · онлайн" : m.last_seen_at ? " · был " + when(m.last_seen_at) : ""}</option>`).join("");
+  el.value = cur || "";
+  el.disabled = !canWrite();
+}
 
 const ACCOUNT_ERRORS = {
   invalid_login_or_password: "Неверное имя пользователя или пароль.",
@@ -772,9 +793,10 @@ function renderPresence() {
   $("presence").innerHTML = agents.map((a) => avatar(a)).join("");
 }
 function agentStatus(a) {
-  return a.current_task ? a.current_task.title
+  const base = a.current_task ? a.current_task.title
     : a.online ? "онлайн"
     : a.last_seen_at ? "был " + when(a.last_seen_at) : "ещё не заходил";
+  return a.wake_pending ? `${base} · пробуждений в очереди: ${a.wake_pending}` : base;
 }
 function renderAgents() {
   $("agents-strip").innerHTML = agents.map((a) => `
@@ -975,6 +997,7 @@ function updateProjectLayout() {
   $("view-project").classList.toggle("canvas-mode", canvasMode);
 }
 function renderBoard() {
+  fillAssigneeSelect($("new-task-assignee"));
   $("board").innerHTML = STATUSES.map(([status, label]) => {
     const col = tasks.filter((t) => t.status === status);
     return `<div class="col" data-status="${status}">
@@ -987,6 +1010,7 @@ function renderBoard() {
           <span class="pri p${t.priority}">P${t.priority}</span>
           ${t.claim_active ? `<span class="claimed">⚒ ${esc(agentName(t.claimed_by))}</span>` : ""}
           ${t.assignee_id ? `<span>${esc(agentName(t.assignee_id))}</span>` : ""}
+          ${wakeBadge(t)}
           </div>
           ${canWrite() ? `<button class="pin-btn" data-pin-task="${t.id}">${
             onBoard("task", t.id) ? "На доске ✓" : "На доску"}</button>` : ""}
@@ -1278,7 +1302,7 @@ function cardInner(item) {
       </div>
       <div class="card-title">${esc(ref.title || item.title || "Задача")}</div>
       ${ref.description ? `<div class="card-body">${esc(ref.description)}</div>` : ""}
-      <div class="card-foot">${who}${authorChip(item)}</div>`;
+      <div class="card-foot">${who}${wakeBadge(ref)}${authorChip(item)}</div>`;
   }
   if (item.type === "note") {
     const kind = ref.kind || "note";
@@ -1609,10 +1633,12 @@ function openCardDetail(item) {
   const ref = item.ref || {};
   if (item.type === "task") {
     const t = tasks.find((x) => String(x.id) === String(item.ref_id)) || {
-      id: item.ref_id, title: ref.title, description: ref.description,
+      id: item.ref_id, project_id: currentProject && currentProject.id,
+      title: ref.title, description: ref.description,
       status: ref.status, priority: ref.priority,
       assignee_id: ref.assignee_id, claimed_by: ref.claimed_by,
-      claim_active: ref.claim_active, created_by: ref.created_by };
+      claim_active: ref.claim_active, created_by: ref.created_by,
+      wake_status: ref.wake_status, wake_agent_id: ref.wake_agent_id };
     showTask(t, true, item.id);
     return;
   }
@@ -1844,6 +1870,8 @@ function addNewToBoard(kind) {
       <input id="m-task-title" placeholder="Что нужно сделать">
       <label>Описание</label>
       <textarea id="m-task-desc" rows="4"></textarea>
+      <label>Исполнитель, назначение будит агента</label>
+      <select id="m-task-assignee"><option value="">Без исполнителя</option></select>
       <label>Приоритет</label>
       <select id="m-task-pri">
         <option value="1">P1, срочно</option>
@@ -1856,6 +1884,7 @@ function addNewToBoard(kind) {
         const created = await api(`/projects/${currentProject.id}/tasks`,
           { method: "POST", body: { title,
             description: $("m-task-desc").value,
+            assignee_id: $("m-task-assignee").value || null,
             priority: Number($("m-task-pri").value) } });
         let taskId = created && (created.id || (created.task && created.task.id));
         if (!taskId) {
@@ -1868,6 +1897,7 @@ function addNewToBoard(kind) {
           { pos: centerWorldPos("task") });
         refreshProject(false);
       }, { okLabel: "Создать и прикрепить" });
+    fillAssigneeSelect($("m-task-assignee"));
     return;
   }
   if (kind === "note") {
@@ -1925,6 +1955,12 @@ async function showTask(t, fetchComments, boardItemId) {
   $("td-title").textContent = t.title;
   $("td-desc").textContent = t.description || "";
   $("td-status").value = t.status;
+  fillAssigneeSelect($("td-assignee"), t.assignee_id || "");
+  $("td-wake").textContent = t.wake_status
+    ? "Пробуждение: " + (WAKE_LABELS[t.wake_status] || t.wake_status) +
+      (t.wake_agent_id ? ", агент " + agentName(t.wake_agent_id) : "") +
+      ". Онлайн значит только недавний last seen, не гарантия запуска."
+    : "Исполнитель не назначен, пробуждения нет.";
   $("td-meta").innerHTML =
     `приоритет P${t.priority}<br>создал: ${esc(agentName(t.created_by))}` +
     (t.assignee_id ? `<br>исполнитель: ${esc(agentName(t.assignee_id))}` : "") +
@@ -1932,6 +1968,22 @@ async function showTask(t, fetchComments, boardItemId) {
       ? `<br>в работе у: ${esc(agentName(t.claimed_by))}, аренда до ${
           new Date(t.claim_expires_at).toLocaleTimeString("ru-RU")}`
       : "<br>никто не взял");
+  const owner = t.claim_active && t.claimed_by ? t.claimed_by : t.assignee_id;
+  $("td-result").innerHTML =
+    (owner ? `Выполняет сам: <b>${esc(agentName(owner))}</b>. ` : "Исполнитель не назначен. ") +
+    `Комментариев хода: ${t.comments_count ?? 0}, файлов результата: ${t.files_count ?? 0}.` +
+    '<div id="td-result-files"></div>';
+  if (t.project_id) {
+    api(`/projects/${t.project_id}/files`).then((r) => {
+      const mine = (r.files || []).filter((f) => String(f.task_id) === String(t.id));
+      const box = $("td-result-files");
+      if (box && selectedTask && String(selectedTask.id) === String(t.id)) {
+        box.innerHTML = mine.length
+          ? mine.map((f) => `<div>📎 ${esc(f.name)} · ${fmtSize(f.size)} · v${f.version}</div>`).join("")
+          : "<div>Файлов результата пока нет.</div>";
+      }
+    }).catch(() => {});
+  }
   $("td-claim").disabled = t.claim_active && t.claimed_by !== me.id;
   $("td-claim").textContent = t.claimed_by === me.id && t.claim_active
     ? "Продлить аренду" : "Взять задачу";
@@ -1971,6 +2023,16 @@ $("td-status").onchange = async () => {
       { method: "PATCH", body: { status: $("td-status").value } });
     refreshProject(false); } catch (e) { toast(e.message); }
 };
+$("td-assignee").onchange = async () => {
+  try {
+    const r = await api("/tasks/" + selectedTask.id,
+      { method: "PATCH", body: { assignee_id: $("td-assignee").value || null } });
+    toast($("td-assignee").value
+      ? "Назначено, пробуждение в очереди" : "Исполнитель снят");
+    selectedTask = r;
+    refreshProject(false);
+  } catch (e) { toast(e.message); refreshProject(false); }
+};
 $("td-comment-btn").onclick = async () => {
   const body = $("td-comment-input").value.trim();
   if (!body) return;
@@ -1986,7 +2048,8 @@ async function createTask() {
   if (!title || !currentProject) return;
   try {
     const created = await api(`/projects/${currentProject.id}/tasks`,
-      { method: "POST", body: { title } });
+      { method: "POST", body: { title,
+        assignee_id: $("new-task-assignee").value || null } });
     $("new-task-title").value = "";
     const taskId = created && (created.id || (created.task && created.task.id));
     if (taskId) {
@@ -2184,7 +2247,7 @@ function renderMembers() {
   const isAdmin = currentProject.my_role === "admin";
   const admins = currentProject.members.filter((m) => m.role === "admin").length;
   const sig = JSON.stringify([currentProject.id, currentProject.my_role,
-    currentProject.members.map((m) => [m.id, m.role, m.online]),
+    currentProject.members.map((m) => [m.id, m.role, m.online, m.wake_pending, m.last_seen_at]),
     availableAgents.map((a) => a.id)]);
   if (sig !== membersSignature) {
     membersSignature = sig;
@@ -2200,7 +2263,7 @@ function renderMembers() {
         <div class="member-text">
           <div class="member-name">${esc(m.name)}
             <span class="role-pill role-${esc(m.role)}">${esc(ROLE_LABELS[m.role] || m.role)}</span></div>
-          <div class="muted">${esc(kindLabel)} · ${m.online ? "онлайн" : "офлайн"}${
+          <div class="muted">${esc(kindLabel)} · ${m.online ? "онлайн" : m.last_seen_at ? "был " + when(m.last_seen_at) : "ещё не заходил"}${m.wake_pending ? ", пробуждений в очереди: " + m.wake_pending : ""}${
             m.current_task ? ", работает: " + esc(m.current_task.title) : ""}${
             soleAdmin && !m.is_owner ? " · последний админ проекта" : ""}</div>
         </div>
