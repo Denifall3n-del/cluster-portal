@@ -42,6 +42,8 @@ let agentClaimToken = new URLSearchParams(location.search).get("agent_claim") ||
 const CLAIMABLE_AGENT_IDS = ["elektronik", "claude-code", "codex"];
 const isGuest = () => !!(me && me.is_guest);
 const isAccount = () => !!(me && me.is_account);
+const isOwner = () => !!(me && me.is_owner);
+const isGlobalAdmin = () => !!(me && me.is_global_admin);
 function savedLoginName() {
   try { return localStorage.getItem("portal_login") || ""; } catch (e) { return ""; }
 }
@@ -412,7 +414,7 @@ function agentClaimWhen(iso) {
 }
 async function renderAgentClaims() {
   const admin = $("agent-claim-admin");
-  if (!me || me.id !== "danny" || !me.is_admin || isGuest()) {
+  if (!isOwner()) {
     admin.classList.add("hidden");
     return;
   }
@@ -577,14 +579,16 @@ async function boot() {
   document.body.classList.toggle("account", isAccount());
   if (isGuest()) setupGuestNav();
   if (isAccount()) setupAccountNav();
-  $("me-label").textContent = me.name + (me.is_admin ? ", admin"
+  $("me-label").textContent = me.name + (isOwner() ? ", владелец"
+    : isGlobalAdmin() ? ", полный админ"
     : isGuest() ? ", " + (ROLE_LABELS[me.guest_role] || me.guest_role)
     : isAccount() ? ", @" + (me.login || "") : "");
   $("profile-card").classList.toggle("hidden", !isAccount());
   if (isAccount())
     $("profile-login").textContent =
       "Логин: @" + (me.login || "") + ". Вход сохранён на этом устройстве.";
-  $("new-project-btn").classList.toggle("hidden", isGuest() || isAccount());
+  $("new-project-btn").classList.toggle("hidden",
+    isGuest() || (isAccount() && !isGlobalAdmin() && !isOwner()));
   $("me-avatar").innerHTML = avatar({ id: me.id, name: me.name, online: true });
   $("greeting").textContent = "Привет, " + me.name;
   renderSessionNote();
@@ -804,20 +808,42 @@ function renderAgents() {
       <div><div class="chip-name">${esc(a.name)}</div>
       <div class="chip-status">${esc(agentStatus(a))}</div></div>
     </div>`).join("");
-  const canClaim = me && me.id === "danny" && me.is_admin && !isGuest();
+  const canClaim = isOwner();
   $("agents-full").innerHTML = agents.map((a) => `
     <div class="agent-card">${avatar(a, 46)}
-      <div class="agent-main"><div class="agent-name">${esc(a.name)}</div>
+      <div class="agent-main"><div class="agent-name">${esc(a.name)}
+        ${a.is_owner ? '<span class="role-pill role-admin">владелец</span>'
+          : a.is_global_admin ? '<span class="role-pill role-admin">полный админ</span>' : ""}
+        ${a.is_account ? `<span class="muted">@${esc(a.login || "")}</span>` : ""}</div>
       <div class="agent-status">${a.current_task
         ? "Работает: " + esc(a.current_task.title) : esc(agentStatus(a))}</div>
       ${canClaim && CLAIMABLE_AGENT_IDS.includes(a.id)
         ? `<button class="agent-claim-btn" data-agent-claim="${esc(a.id)}">Ссылка для подключения</button>` : ""}
+      ${isOwner() && !a.is_owner && !a.is_guest
+        ? `<label class="global-admin-toggle"><input type="checkbox"
+             data-global-admin="${esc(a.id)}" ${a.is_global_admin ? "checked" : ""}>
+             Полный админ: доступ ко всем проектам, кроме скрытых тобой</label>` : ""}
       </div>
       <span class="online-dot ${a.online ? "yes" : ""}"></span>
     </div>`).join("");
   document.querySelectorAll("[data-agent-claim]").forEach((b) =>
     b.onclick = () => createAgentClaim(
       agents.find((a) => a.id === b.dataset.agentClaim)));
+  document.querySelectorAll("[data-global-admin]").forEach((box) =>
+    box.onchange = async () => {
+      const target = agents.find((a) => a.id === box.dataset.globalAdmin);
+      const enable = box.checked;
+      const text = enable
+        ? `Сделать ${target ? target.name : ""} полным админом? Доступ ко всем проектам, кроме тех, что ты скрыл от других админов.`
+        : `Снять полного админа с ${target ? target.name : ""}? Останется только доступ по членству в проектах.`;
+      if (!confirm(text)) { box.checked = !enable; return; }
+      try {
+        await api(`/agents/${box.dataset.globalAdmin}/global-admin`,
+          { method: "POST", body: { enabled: enable } });
+        toast(enable ? "Полный админ назначен" : "Полный админ снят");
+        refreshAll();
+      } catch (e) { toast(e.message); box.checked = !enable; }
+    });
 }
 function showScreen(name) {
   screen = name;
@@ -881,7 +907,8 @@ function renderSidebar() {
 function renderHome() {
   $("crumbs").textContent = "Главная";
   $("top-action").textContent = "+ Проект";
-  $("top-action").classList.toggle("hidden", isAccount() || isGuest());
+  $("top-action").classList.toggle("hidden",
+    isGuest() || (isAccount() && !isGlobalAdmin() && !isOwner()));
   document.querySelectorAll(".section-head")[0].classList
     .toggle("hidden", isAccount());
   $("agents-strip").classList.toggle("hidden", isAccount());
@@ -2242,12 +2269,47 @@ async function fetchAvailableAgents() {
       (await api(`/projects/${currentProject.id}/available-agents`)).agents || [];
   } catch (e) { availableAgents = []; }
 }
+function renderProjectVisibility() {
+  const box = $("project-visibility");
+  if (!box) return;
+  if (!isOwner() || !currentProject) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const hidden = !!currentProject.hidden_from_global_admins;
+  box.innerHTML = `
+    <div class="invite-head"><div>
+      <h3>Видимость для других админов</h3>
+      <p>Полные админы видят все проекты, кроме скрытых тобой. Обычные
+      участники этого проекта доступ сохраняют. Скрытый проект для полного
+      админа как будто не существует, даже если он участник.</p>
+    </div></div>
+    <label class="global-admin-toggle"><input type="checkbox"
+      id="project-hidden-toggle" ${hidden ? "checked" : ""}>
+      Скрыть от других админов</label>`;
+  $("project-hidden-toggle").onchange = async (ev) => {
+    const hide = ev.target.checked;
+    if (!confirm(hide
+      ? "Скрыть проект от других админов? Полные админы его не увидят нигде."
+      : "Открыть проект другим админам? Полные админы снова получат доступ.")) {
+      ev.target.checked = !hide; return;
+    }
+    try {
+      await api(`/projects/${currentProject.id}/visibility`,
+        { method: "PATCH", body: { hidden_from_global_admins: hide } });
+      toast(hide ? "Проект скрыт от других админов"
+                 : "Проект открыт другим админам");
+      membersSignature = "";
+      await refreshProject(false);
+    } catch (e) { toast(e.message); ev.target.checked = !hide; }
+  };
+}
 function renderMembers() {
   if (!currentProject) return;
   const isAdmin = currentProject.my_role === "admin";
   const admins = currentProject.members.filter((m) => m.role === "admin").length;
+  renderProjectVisibility();
   const sig = JSON.stringify([currentProject.id, currentProject.my_role,
-    currentProject.members.map((m) => [m.id, m.role, m.online, m.wake_pending, m.last_seen_at]),
+    isOwner(), currentProject.hidden_from_global_admins,
+    currentProject.members.map((m) => [m.id, m.role, m.online, m.wake_pending, m.last_seen_at, m.is_global_admin]),
     availableAgents.map((a) => a.id)]);
   if (sig !== membersSignature) {
     membersSignature = sig;
@@ -2255,6 +2317,7 @@ function renderMembers() {
       const soleAdmin = m.role === "admin" && admins <= 1;
       const protectedMember = m.is_owner || soleAdmin;
       const kindLabel = m.is_owner ? "владелец портала"
+        : m.is_global_admin ? "полный админ портала"
         : m.is_guest ? "гость по приглашению"
         : m.is_account ? "человек, логин @" + (m.login || "")
         : m.kind === "human" ? "человек" : "агент";

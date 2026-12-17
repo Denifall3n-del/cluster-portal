@@ -867,3 +867,6 @@ body.guest .bottom-nav{grid-template-columns:repeat(6,1fr)}
   border-radius:12px; background:#1d1a2e; font-size:13px; }
 .chat-hint summary { cursor:pointer; color:#cfc6ff; }
 .chat-hint p { margin:8px 0 2px; color:var(--muted, #9a9aa8); }
+
+.global-admin-toggle{display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:14px;cursor:pointer}
+.global-admin-toggle input{margin-top:2px;width:auto}
