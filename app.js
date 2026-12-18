@@ -532,7 +532,7 @@ $("remote-mcp-copy").onclick = () =>
   copyTextFrom($("remote-mcp-url"), "URL удалённого MCP скопирован");
 const cloudPromptBtn = $("cloud-claude-prompt-copy");
 if (cloudPromptBtn) cloudPromptBtn.onclick = () =>
-  copyTextFrom($("cloud-claude-prompt"), "Первый промпт для Claude скопирован");
+  copyTextFrom($("cloud-claude-prompt"), "Первый промпт скопирован");
 $("agent-claim-copy-link").onclick = () =>
   copyTextFrom($("agent-claim-link"), "Ссылка скопирована");
 $("agent-claim-copy-message").onclick = () =>
@@ -625,7 +625,7 @@ async function showOAuthConsent() {
       encodeURIComponent(oauthTransaction));
     oauthPreview = await resp.json().catch(() => ({}));
     if (!resp.ok || !oauthPreview.valid) {
-      $("oauth-summary").textContent = "Запрос подключения истёк. Вернись в Claude и нажми Sign in ещё раз.";
+      $("oauth-summary").textContent = "Запрос подключения истёк. Вернись в Claude или ChatGPT и нажми Sign in ещё раз.";
       $("oauth-rights").textContent = "";
       return;
     }
@@ -649,7 +649,7 @@ async function showOAuthConsent() {
       return;
     }
     const btn = $("oauth-approve-btn");
-    btn.textContent = "Разрешить Claude";
+    btn.textContent = "Разрешить " + (oauthPreview.agent_name || "доступ");
     btn.disabled = false;
     btn.onclick = () => oauthDecision(true);
     const deny = $("oauth-deny-btn");
@@ -657,7 +657,7 @@ async function showOAuthConsent() {
     deny.onclick = () => oauthDecision(false);
   } catch (e) {
     $("oauth-summary").textContent = "Не получилось проверить запрос подключения.";
-    $("oauth-error").textContent = "Сервер недоступен или сохранённый вход закончился. Войди как Danny и повтори Sign in в Claude.";
+    $("oauth-error").textContent = "Сервер недоступен или сохранённый вход закончился. Войди как Danny и повтори Sign in в Claude или ChatGPT.";
   }
 }
 async function oauthDecision(approve) {
@@ -671,7 +671,7 @@ async function oauthDecision(approve) {
     location.assign(r.redirect_url);
   } catch (e) {
     $("oauth-error").textContent = e.message === "oauth_request_expired"
-      ? "Запрос истёк. Вернись в Claude и нажми Sign in ещё раз."
+      ? "Запрос истёк. Вернись в Claude или ChatGPT и нажми Sign in ещё раз."
       : "Не получилось завершить подключение: " + e.message;
     $("oauth-approve-btn").disabled = false;
     $("oauth-deny-btn").disabled = false;

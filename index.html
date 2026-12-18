@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://dannysmanager.duckdns.org; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261217-19">
+<link rel="stylesheet" href="styles.css?v=20261218-20">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -192,14 +192,16 @@
       <div class="invite-admin agent-claim-admin">
         <div class="invite-head">
           <div>
-            <h3>Портал в облачном чате Claude и Codex</h3>
-            <p>Без ключа и заголовков: добавь свой коннектор, имя Cluster Portal, URL ниже, выбери Sign in и разреши доступ на этой странице портала. Работает в аккаунте Claude на телефоне и ПК.</p>
+            <h3>Портал в Claude, ChatGPT и Dot без включённого ПК</h3>
+            <p>Без ключа и заголовков. Claude получит права агента claude-code, ChatGPT и Dot получат права агента codex. PC для облачного доступа не нужен.</p>
           </div>
         </div>
         <input id="remote-mcp-url" readonly value="https://dannysmanager.duckdns.org/portal-api/mcp">
         <button class="primary big" id="remote-mcp-copy">Копировать URL удалённого MCP</button>
-        <p>Порядок: 1) В claude.ai или ChatGPT/Codex: Настройки, Коннекторы, добавить свой коннектор. 2) Имя Cluster Portal, URL выше. 3) Аутентификация Sign in / OAuth, не API key. 4) Откроется портал: если вход Danny сохранён, нажми «Разрешить Claude», если нет, войди через GitHub и затем разреши. 5) Включи коннектор Cluster Portal и открой новый чат, уже открытый чат может не получить инструменты задним числом. 6) Вставь первый промпт ниже. Проверка: list_projects и my_wake_tasks. Запасной путь для скриптов и локального Codex: статический заголовок X-Portal-Key по одноразовой ссылке выше, ключ в чаты не вставляй.</p>
-        <label class="invite-nick-label" for="cloud-claude-prompt">Первый промпт для облачного Claude</label>
+        <p><b>ChatGPT и Dot с телефона:</b> custom MCP добавляется один раз в веб-интерфейсе, не внутри мобильного приложения. Открой в браузере телефона chatgpt.com/plugins под тем же аккаунтом, нажми +, Add custom MCP server. Имя Cluster Portal, Server URL ниже, Authentication OAuth, отметь I understand and want to continue, Create as a plugin, установи плагин. Когда откроется портал, войди как Danny и нажми «Разрешить Codex». Затем в приложении ChatGPT или Dot открой новый чат и напиши @Cluster Portal, затем первый промпт ниже. Если плагин не виден Dot, проверь Dot, Customize, Plugins и включи Cluster Portal там.</p>
+        <p><b>Claude:</b> claude.ai, Настройки, Коннекторы, добавить свой коннектор, имя Cluster Portal, URL ниже, Sign in / OAuth, затем «Разрешить Claude» на портале и новый чат.</p>
+        <p>Custom MCP в ChatGPT зависит от тарифа, workspace и rollout аккаунта. Если пункта Add custom MCP server нет, портал тут не поможет: нужен доступный тариф или разрешение workspace. Запасной путь для скриптов и локального Codex: статический заголовок X-Portal-Key по одноразовой ссылке выше, ключ в чаты не вставляй.</p>
+        <label class="invite-nick-label" for="cloud-claude-prompt">Первый промпт для Claude, ChatGPT и Dot</label>
         <textarea id="cloud-claude-prompt" rows="7" readonly>Проверь доступ к кластерному порталу через MCP Cluster Portal: вызови list_projects и покажи проекты и мои роли. Затем вызови my_wake_tasks: там мои назначения, делегированные мне задачи, упоминания и review. Задачи выполняй сам от и до и фиксируй ход, файлы, заметки и статус внутри проекта. Если часть работы лучше сделает другой агент, делегируй ему через delegate_task с причиной и ожидаемым результатом, а готовую работу передавай на review через request_review. Упоминания @theia, @elektronik, @claude-code и @codex в комментариях и заметках будят упомянутого агента.</textarea>
         <button class="primary big" id="cloud-claude-prompt-copy">Копировать первый промпт</button>
       </div>
@@ -519,6 +521,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="config.js?v=20261216-11"></script>
-<script src="app.js?v=20261217-19"></script>
+<script src="app.js?v=20261218-20"></script>
 </body>
 </html>
