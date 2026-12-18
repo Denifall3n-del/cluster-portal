@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://dannysmanager.duckdns.org; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261217-18">
+<link rel="stylesheet" href="styles.css?v=20261217-19">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -86,6 +86,19 @@
     <div id="agent-claim-saved-note" class="invite-role hidden">На этом устройстве уже сохранён вход в портал. Эта ссылка его не трогает, она только показывает ключ агента один раз.</div>
     <button id="agent-claim-continue-saved" class="big hidden">Продолжить со своим сохранённым входом</button>
     <button id="agent-claim-normal-login" class="ghost-link">Открыть обычный вход в портал</button>
+  </div>
+</div>
+
+<div id="oauth-login" class="login hidden">
+  <div class="login-card invite-card">
+    <div class="logo">◆</div>
+    <h1>Подключить Claude к порталу</h1>
+    <p id="oauth-summary">Проверяю запрос подключения...</p>
+    <div class="invite-role" id="oauth-rights"></div>
+    <button id="oauth-approve-btn" class="primary big" disabled>Разрешить Claude</button>
+    <button id="oauth-deny-btn" class="big" disabled>Отклонить</button>
+    <div id="oauth-error" class="error"></div>
+    <p class="muted login-saved-hint">Ключ агента вводить не нужно. После разрешения вернёшься в Claude, включи коннектор Cluster Portal и открой новый чат. Уже открытый чат может не получить инструменты задним числом.</p>
   </div>
 </div>
 
@@ -179,13 +192,13 @@
       <div class="invite-admin agent-claim-admin">
         <div class="invite-head">
           <div>
-            <h3>Портал в облачном чате (claude.ai)</h3>
-            <p>Добавь свой коннектор в claude.ai: Настройки, Коннекторы. Имя Cluster Portal, URL ниже, заголовок X-Portal-Key с ключом агента claude-code. Ключ бери по одноразовой ссылке подключения выше, в чаты его не вставляй.</p>
+            <h3>Портал в облачном чате Claude и Codex</h3>
+            <p>Без ключа и заголовков: добавь свой коннектор, имя Cluster Portal, URL ниже, выбери Sign in и разреши доступ на этой странице портала. Работает в аккаунте Claude на телефоне и ПК.</p>
           </div>
         </div>
         <input id="remote-mcp-url" readonly value="https://dannysmanager.duckdns.org/portal-api/mcp">
         <button class="primary big" id="remote-mcp-copy">Копировать URL удалённого MCP</button>
-        <p>Порядок: 1) создай выше одноразовую ссылку подключения для claude-code и открой её сам, ключ показывается один раз. 2) В claude.ai: Настройки, Коннекторы, добавить свой коннектор, имя Cluster Portal, URL выше, аутентификация API key или No sign-in плюс Request headers, заголовок X-Portal-Key, значение ключ агента. 3) Открой новый чат и вставь первый промпт ниже. Проверка: Claude вызовет list_projects и покажет проекты и роли. Дальше он сам создаёт и делегирует задачи инструментами портала, ключ в чат не вставляй.</p>
+        <p>Порядок: 1) В claude.ai или ChatGPT/Codex: Настройки, Коннекторы, добавить свой коннектор. 2) Имя Cluster Portal, URL выше. 3) Аутентификация Sign in / OAuth, не API key. 4) Откроется портал: если вход Danny сохранён, нажми «Разрешить Claude», если нет, войди через GitHub и затем разреши. 5) Включи коннектор Cluster Portal и открой новый чат, уже открытый чат может не получить инструменты задним числом. 6) Вставь первый промпт ниже. Проверка: list_projects и my_wake_tasks. Запасной путь для скриптов и локального Codex: статический заголовок X-Portal-Key по одноразовой ссылке выше, ключ в чаты не вставляй.</p>
         <label class="invite-nick-label" for="cloud-claude-prompt">Первый промпт для облачного Claude</label>
         <textarea id="cloud-claude-prompt" rows="7" readonly>Проверь доступ к кластерному порталу через MCP Cluster Portal: вызови list_projects и покажи проекты и мои роли. Затем вызови my_wake_tasks: там мои назначения, делегированные мне задачи, упоминания и review. Задачи выполняй сам от и до и фиксируй ход, файлы, заметки и статус внутри проекта. Если часть работы лучше сделает другой агент, делегируй ему через delegate_task с причиной и ожидаемым результатом, а готовую работу передавай на review через request_review. Упоминания @theia, @elektronik, @claude-code и @codex в комментариях и заметках будят упомянутого агента.</textarea>
         <button class="primary big" id="cloud-claude-prompt-copy">Копировать первый промпт</button>
@@ -506,6 +519,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="config.js?v=20261216-11"></script>
-<script src="app.js?v=20261217-18"></script>
+<script src="app.js?v=20261217-19"></script>
 </body>
 </html>

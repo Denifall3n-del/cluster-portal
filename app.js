@@ -39,7 +39,8 @@ let tasks = [], notes = [], selectedTask = null, pollTimer = null;
 let screen = "home";
 let inviteToken = new URLSearchParams(location.search).get("invite") || "";
 let agentClaimToken = new URLSearchParams(location.search).get("agent_claim") || "";
-if (inviteToken || agentClaimToken) {
+let oauthTransaction = new URLSearchParams(location.search).get("oauth") || "";
+if (inviteToken || agentClaimToken || oauthTransaction) {
   /* One-time tokens live in memory only: out of the address bar, history
      and any referrer before anything else loads. */
   try { history.replaceState(null, "", location.pathname); } catch (e) {}
@@ -252,6 +253,7 @@ async function showInviteLogin() {
   $("app").classList.add("hidden");
   $("login").classList.add("hidden");
   $("agent-claim-login").classList.add("hidden");
+  $("oauth-login").classList.add("hidden");
   $("invite-login").classList.remove("hidden");
   $("invite-error").textContent = "";
   showSavedNotice("invite");
@@ -607,7 +609,77 @@ function renderSessionNote() {
     const el = $(id); if (el) el.textContent = text;
   });
 }
+
+let oauthPreview = null;
+async function showOAuthConsent() {
+  $("app").classList.add("hidden");
+  $("login").classList.add("hidden");
+  $("invite-login").classList.add("hidden");
+  $("agent-claim-login").classList.add("hidden");
+  $("oauth-login").classList.remove("hidden");
+  $("oauth-error").textContent = "";
+  $("oauth-approve-btn").disabled = true;
+  $("oauth-deny-btn").disabled = true;
+  try {
+    const resp = await fetch(API + "/oauth/requests/" +
+      encodeURIComponent(oauthTransaction));
+    oauthPreview = await resp.json().catch(() => ({}));
+    if (!resp.ok || !oauthPreview.valid) {
+      $("oauth-summary").textContent = "Запрос подключения истёк. Вернись в Claude и нажми Sign in ещё раз.";
+      $("oauth-rights").textContent = "";
+      return;
+    }
+    $("oauth-summary").innerHTML =
+      `<b>${esc(oauthPreview.client_name)}</b> просит подключить Кластерный портал. ` +
+      `Возврат после входа: <b>${esc(oauthPreview.redirect_host)}</b>.`;
+    $("oauth-rights").innerHTML =
+      `<b>Права:</b> ${esc(oauthPreview.rights)}<br>` +
+      `Доступ только к MCP портала, токен можно отозвать отключением коннектора.`;
+    if (!key) {
+      $("oauth-error").textContent = "Сначала войди как Danny. Запрос подключения сохранится на этой вкладке.";
+      const btn = $("oauth-approve-btn");
+      btn.textContent = "Войти как Danny";
+      btn.disabled = false;
+      btn.onclick = () => { $("oauth-login").classList.add("hidden"); showLogin(); };
+      return;
+    }
+    me = await api("/me");
+    if (!isOwner()) {
+      $("oauth-error").textContent = "Разрешить подключение может только Danny. На этом устройстве сохранён другой вход.";
+      return;
+    }
+    const btn = $("oauth-approve-btn");
+    btn.textContent = "Разрешить Claude";
+    btn.disabled = false;
+    btn.onclick = () => oauthDecision(true);
+    const deny = $("oauth-deny-btn");
+    deny.disabled = false;
+    deny.onclick = () => oauthDecision(false);
+  } catch (e) {
+    $("oauth-summary").textContent = "Не получилось проверить запрос подключения.";
+    $("oauth-error").textContent = "Сервер недоступен или сохранённый вход закончился. Войди как Danny и повтори Sign in в Claude.";
+  }
+}
+async function oauthDecision(approve) {
+  $("oauth-approve-btn").disabled = true;
+  $("oauth-deny-btn").disabled = true;
+  $("oauth-error").textContent = "";
+  try {
+    const r = await api("/oauth/decision", { method: "POST",
+      body: { transaction: oauthTransaction, approve } });
+    oauthTransaction = "";
+    location.assign(r.redirect_url);
+  } catch (e) {
+    $("oauth-error").textContent = e.message === "oauth_request_expired"
+      ? "Запрос истёк. Вернись в Claude и нажми Sign in ещё раз."
+      : "Не получилось завершить подключение: " + e.message;
+    $("oauth-approve-btn").disabled = false;
+    $("oauth-deny-btn").disabled = false;
+  }
+}
+
 async function boot() {
+  if (oauthTransaction) { await showOAuthConsent(); return; }
   if (agentClaimToken) { showAgentClaimLogin(); return; }
   if (inviteToken) { showInviteLogin(); return; }
   if (!key) { showLogin(); return; }
@@ -655,6 +727,7 @@ async function boot() {
   pollTimer = setInterval(refreshAll, 5000);
 }
 function showLogin(err) {
+  $("oauth-login").classList.add("hidden");
   $("app").classList.add("hidden");
   $("invite-login").classList.add("hidden");
   $("agent-claim-login").classList.add("hidden");
