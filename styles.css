@@ -1071,3 +1071,5 @@ body.project-open #presence{display:none}
   #view-project.canvas-mode .proj-topbar .project-search:focus-within{flex-basis:240px}
   .proj-topbar .project-search{transition:flex-basis .18s ease}
 }
+
+.delegation-line{font-size:11px;line-height:1.35;color:var(--muted,#9a93ad);margin:4px 0 2px;overflow-wrap:anywhere}

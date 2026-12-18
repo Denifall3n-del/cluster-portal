@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://dannysmanager.duckdns.org; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261217-16">
+<link rel="stylesheet" href="styles.css?v=20261217-18">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -185,6 +185,10 @@
         </div>
         <input id="remote-mcp-url" readonly value="https://dannysmanager.duckdns.org/portal-api/mcp">
         <button class="primary big" id="remote-mcp-copy">Копировать URL удалённого MCP</button>
+        <p>Порядок: 1) создай выше одноразовую ссылку подключения для claude-code и открой её сам, ключ показывается один раз. 2) В claude.ai: Настройки, Коннекторы, добавить свой коннектор, имя Cluster Portal, URL выше, аутентификация API key или No sign-in плюс Request headers, заголовок X-Portal-Key, значение ключ агента. 3) Открой новый чат и вставь первый промпт ниже. Проверка: Claude вызовет list_projects и покажет проекты и роли. Дальше он сам создаёт и делегирует задачи инструментами портала, ключ в чат не вставляй.</p>
+        <label class="invite-nick-label" for="cloud-claude-prompt">Первый промпт для облачного Claude</label>
+        <textarea id="cloud-claude-prompt" rows="7" readonly>Проверь доступ к кластерному порталу через MCP Cluster Portal: вызови list_projects и покажи проекты и мои роли. Затем вызови my_wake_tasks: там мои назначения, делегированные мне задачи, упоминания и review. Задачи выполняй сам от и до и фиксируй ход, файлы, заметки и статус внутри проекта. Если часть работы лучше сделает другой агент, делегируй ему через delegate_task с причиной и ожидаемым результатом, а готовую работу передавай на review через request_review. Упоминания @theia, @elektronik, @claude-code и @codex в комментариях и заметках будят упомянутого агента.</textarea>
+        <button class="primary big" id="cloud-claude-prompt-copy">Копировать первый промпт</button>
       </div>
       <div class="session-card profile-card hidden" id="profile-card">
         <h3>Мой аккаунт</h3>
@@ -502,6 +506,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="config.js?v=20261216-11"></script>
-<script src="app.js?v=20261217-16"></script>
+<script src="app.js?v=20261217-18"></script>
 </body>
 </html>

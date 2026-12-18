@@ -195,6 +195,19 @@ const WAKE_LABELS = {
   claimed: "агент взял задачу", done: "пробуждение закрыто",
   failed: "пробуждение не удалось", expired: "пробуждение истекло",
 };
+const WAKE_KIND_LABELS = { delegate: "делегировано", mention: "упоминание",
+  review: "на review", review_result: "итог review", assign: "назначение" };
+const delegationLine = (t) => {
+  if (!t) return "";
+  const bits = [];
+  if (t.delegated_from) bits.push(`↪ ${agentName(t.delegated_from)} → ${agentName(t.assignee_id)}`);
+  if (t.delegation_chain && t.delegation_chain.length > 1)
+    bits.push("цепочка: " + t.delegation_chain.map(agentName).join(" → "));
+  if (t.review_reviewer_id && t.status === "review")
+    bits.push(`review: ${agentName(t.review_requested_by)} → ${agentName(t.review_reviewer_id)}`);
+  if (t.due_at) bits.push("срок " + new Date(t.due_at).toLocaleDateString("ru-RU"));
+  return bits.length ? `<div class="delegation-line">${esc(bits.join(" · "))}</div>` : "";
+};
 const wakeBadge = (t) => t && t.wake_status
   ? `<span class="wake-pill wake-${esc(t.wake_status)}" title="Статус пробуждения исполнителя">${esc(WAKE_LABELS[t.wake_status] || t.wake_status)}</span>`
   : "";
@@ -515,6 +528,9 @@ async function createAgentClaim(agent) {
 }
 $("remote-mcp-copy").onclick = () =>
   copyTextFrom($("remote-mcp-url"), "URL удалённого MCP скопирован");
+const cloudPromptBtn = $("cloud-claude-prompt-copy");
+if (cloudPromptBtn) cloudPromptBtn.onclick = () =>
+  copyTextFrom($("cloud-claude-prompt"), "Первый промпт для Claude скопирован");
 $("agent-claim-copy-link").onclick = () =>
   copyTextFrom($("agent-claim-link"), "Ссылка скопирована");
 $("agent-claim-copy-message").onclick = () =>
@@ -1112,7 +1128,7 @@ function renderBoard() {
           ${t.claim_active ? `<span class="claimed">⚒ ${esc(agentName(t.claimed_by))}</span>` : ""}
           ${t.assignee_id ? `<span>${esc(agentName(t.assignee_id))}</span>` : ""}
           ${wakeBadge(t)}
-          </div>
+          </div>${delegationLine(t)}
           ${canWrite() ? `<button class="pin-btn" data-pin-task="${t.id}">${
             onBoard("task", t.id) ? "На доске ✓" : "На доску"}</button>` : ""}
         </div>`).join("")}
@@ -1403,6 +1419,7 @@ function cardInner(item) {
       </div>
       <div class="card-title">${esc(ref.title || item.title || "Задача")}</div>
       ${ref.description ? `<div class="card-body">${esc(ref.description)}</div>` : ""}
+      ${delegationLine(ref)}
       <div class="card-foot">${who}${wakeBadge(ref)}${authorChip(item)}</div>`;
   }
   if (item.type === "note") {
@@ -2058,7 +2075,8 @@ async function showTask(t, fetchComments, boardItemId) {
   $("td-status").value = t.status;
   fillAssigneeSelect($("td-assignee"), t.assignee_id || "");
   $("td-wake").textContent = t.wake_status
-    ? "Пробуждение: " + (WAKE_LABELS[t.wake_status] || t.wake_status) +
+    ? "Пробуждение: " + (WAKE_KIND_LABELS[t.wake_kind] || "назначение") + ", " +
+      (WAKE_LABELS[t.wake_status] || t.wake_status) +
       (t.wake_agent_id ? ", агент " + agentName(t.wake_agent_id) : "") +
       ". Онлайн значит только недавний last seen, не гарантия запуска."
     : "Исполнитель не назначен, пробуждения нет.";
@@ -2068,7 +2086,9 @@ async function showTask(t, fetchComments, boardItemId) {
     (t.claim_active
       ? `<br>в работе у: ${esc(agentName(t.claimed_by))}, аренда до ${
           new Date(t.claim_expires_at).toLocaleTimeString("ru-RU")}`
-      : "<br>никто не взял");
+      : "<br>никто не взял") +
+    (delegationLine(t) ? "<br>" + delegationLine(t).replace(/<[^>]+>/g, "") : "") +
+    (t.expected_result ? `<br>ожидаемый результат: ${esc(t.expected_result)}` : "");
   const owner = t.claim_active && t.claimed_by ? t.claimed_by : t.assignee_id;
   $("td-result").innerHTML =
     (owner ? `Выполняет сам: <b>${esc(agentName(owner))}</b>. ` : "Исполнитель не назначен. ") +
