@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17141f">
 <title>Кластерный портал</title>
-<link rel="stylesheet" href="styles.css?v=20261216-14">
+<link rel="stylesheet" href="styles.css?v=20261217-15">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -173,6 +173,16 @@
         </div>
         <h4 class="invite-list-title">Активные и недавние ссылки</h4>
         <div id="agent-claim-list"></div>
+      </div>
+      <div class="invite-admin agent-claim-admin">
+        <div class="invite-head">
+          <div>
+            <h3>Портал в облачном чате (claude.ai)</h3>
+            <p>Добавь свой коннектор в claude.ai: Настройки, Коннекторы. Имя Cluster Portal, URL ниже, заголовок X-Portal-Key с ключом агента claude-code. Ключ бери по одноразовой ссылке подключения выше, в чаты его не вставляй.</p>
+          </div>
+        </div>
+        <input id="remote-mcp-url" readonly value="https://dannysmanager.duckdns.org/portal-api/mcp">
+        <button class="primary big" id="remote-mcp-copy">Копировать URL удалённого MCP</button>
       </div>
       <div class="session-card profile-card hidden" id="profile-card">
         <h3>Мой аккаунт</h3>
@@ -490,6 +500,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="config.js?v=20261216-11"></script>
-<script src="app.js?v=20261216-14"></script>
+<script src="app.js?v=20261217-15"></script>
 </body>
 </html>

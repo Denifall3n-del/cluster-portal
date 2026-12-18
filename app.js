@@ -508,6 +508,8 @@ async function createAgentClaim(agent) {
     renderAgentClaims();
   } catch (e) { toast(e.message); }
 }
+$("remote-mcp-copy").onclick = () =>
+  copyTextFrom($("remote-mcp-url"), "URL удалённого MCP скопирован");
 $("agent-claim-copy-link").onclick = () =>
   copyTextFrom($("agent-claim-link"), "Ссылка скопирована");
 $("agent-claim-copy-message").onclick = () =>
