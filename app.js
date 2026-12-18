@@ -39,6 +39,11 @@ let tasks = [], notes = [], selectedTask = null, pollTimer = null;
 let screen = "home";
 let inviteToken = new URLSearchParams(location.search).get("invite") || "";
 let agentClaimToken = new URLSearchParams(location.search).get("agent_claim") || "";
+if (inviteToken || agentClaimToken) {
+  /* One-time tokens live in memory only: out of the address bar, history
+     and any referrer before anything else loads. */
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+}
 const CLAIMABLE_AGENT_IDS = ["elektronik", "claude-code", "codex"];
 const isGuest = () => !!(me && me.is_guest);
 const isAccount = () => !!(me && me.is_account);
@@ -932,7 +937,7 @@ function renderSidebar() {
   $("project-list").innerHTML = projects.map((p) => `
     <button class="proj-link ${currentProject && currentProject.id === p.id ? "active" : ""}"
       data-project="${p.id}">
-      <span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}
+      <span class="dot" style="background:${safeColor(p.color, "#7c6cff")}"></span>${esc(p.name)}
     </button>`).join("") || '<div class="muted" style="padding:4px 10px">Нет проектов</div>';
   document.querySelectorAll("[data-project]").forEach((b) =>
     b.onclick = () => openProject(b.dataset.project));
@@ -954,7 +959,7 @@ function renderHome() {
   $("home-empty").classList.toggle("hidden", projects.length > 0);
   $("project-grid").innerHTML = projects.map((p) => `
     <button class="card" data-open="${p.id}">
-      <div class="thumb" style="background:linear-gradient(135deg,${esc(p.color)},#2c2c2c)">
+      <div class="thumb" style="background:linear-gradient(135deg,${safeColor(p.color, "#7c6cff")},#2c2c2c)">
         ${esc(p.name.slice(0, 1).toUpperCase())}</div>
       <div class="body">
         <div class="name">${esc(p.name)}</div>
