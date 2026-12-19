@@ -1073,3 +1073,6 @@ body.project-open #presence{display:none}
 }
 
 .delegation-line{font-size:11px;line-height:1.35;color:var(--muted,#9a93ad);margin:4px 0 2px;overflow-wrap:anywhere}
+
+.file-preview-video{background:#000;display:flex;align-items:center;justify-content:center;min-height:180px;margin-bottom:14px}
+.file-preview-video video{width:100%;max-height:62dvh;display:block;background:#000}

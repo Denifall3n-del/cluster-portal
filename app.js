@@ -1353,6 +1353,7 @@ function filePreviewKind(f) {
   if (!f) return "other";
   if (f.preview_kind) return f.preview_kind;
   const ext = fileExt(f.name || "");
+  if (["MP4", "M4V", "MOV", "WEBM"].includes(ext)) return "video";
   if (["PNG", "JPG", "JPEG", "GIF", "WEBP", "AVIF", "BMP"].includes(ext))
     return "image";
   if (ext === "PDF") return "pdf";
@@ -1383,6 +1384,19 @@ function previewHtml(f, variant) {
       cached && cached.url
         ? `<img src="${cached.url}" alt="${esc(f.name || "")}">`
         : `<span class="file-glyph pv-placeholder">▦</span>`}</div>`;
+  }
+  if (kind === "video") {
+    if (variant === "detail") {
+      return `<div class="file-preview file-preview-video pv-detail"
+        data-video-file="${f.id}">
+        <span class="pv-note">Загружаю плеер...</span></div>`;
+    }
+    return `<div class="file-preview file-preview-tile pv-${variant}">
+      <div class="${variant === "board" ? "file-detail-tile" : "file-tile"}">
+      <span class="file-glyph">▶</span>
+      <span class="file-ext">${esc(fileExt(f.name || ""))}</span></div>
+      ${variant === "board" ? "" : '<span class="pv-note">Видео, открой файл, чтобы смотреть</span>'}
+      </div>`;
   }
   if (kind === "text") {
     return `<pre class="file-preview file-preview-text pv-${variant}"
@@ -1461,7 +1475,27 @@ function pumpPreviewQueue() {
       .finally(() => { previewActive--; pumpPreviewQueue(); });
   }
 }
+async function hydrateVideo(el) {
+  try {
+    const r = await fetch(`${API}/files/${el.dataset.videoFile}/access-link`,
+      { method: "POST",
+        headers: { "X-Portal-Key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({ purpose: "stream", ttl_minutes: 60 }) });
+    if (!r.ok) throw new Error("stream " + r.status);
+    const data = await r.json();
+    if (!el.isConnected) return;
+    const video = document.createElement("video");
+    video.controls = true; video.playsInline = true;
+    video.preload = "metadata"; video.src = data.url;
+    el.replaceChildren(video);
+  } catch (e) {
+    if (el.isConnected)
+      el.innerHTML = '<span class="pv-note">Плеер не загрузился, файл можно скачать кнопкой ниже</span>';
+  }
+}
 function hydratePreviews(root) {
+  (root || document).querySelectorAll("[data-video-file]:not([data-video-done])")
+    .forEach((el) => { el.dataset.videoDone = "1"; hydrateVideo(el); });
   (root || document)
     .querySelectorAll("[data-preview-file]:not([data-preview-done])")
     .forEach((el) => {
@@ -2036,6 +2070,19 @@ async function openAttachMenu() {
 function addNewToBoard(kind) {
   if (!currentProject || !canWrite()) return;
   if (kind === "folder") { folderForm(null); return; }
+  if (kind === "video") {
+    if (variant === "detail") {
+      return `<div class="file-preview file-preview-video pv-detail"
+        data-video-file="${f.id}">
+        <span class="pv-note">Загружаю плеер...</span></div>`;
+    }
+    return `<div class="file-preview file-preview-tile pv-${variant}">
+      <div class="${variant === "board" ? "file-detail-tile" : "file-tile"}">
+      <span class="file-glyph">▶</span>
+      <span class="file-ext">${esc(fileExt(f.name || ""))}</span></div>
+      ${variant === "board" ? "" : '<span class="pv-note">Видео, открой файл, чтобы смотреть</span>'}
+      </div>`;
+  }
   if (kind === "text") {
     openModal("Текст на доску", `
       <label>Текст стикера</label>
